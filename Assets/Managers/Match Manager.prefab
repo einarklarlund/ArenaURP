@@ -193,8 +193,8 @@ MonoBehaviour:
   _componentIndexCache: 255
   _addedNetworkObject: {fileID: 7810952112853308401}
   _networkObjectCache: {fileID: 0}
-  supplyChest: {fileID: 7954166189007584107, guid: 1b93745fd0de14e72ac4cbe4bc0d48ae, type: 3}
-  weaponChest: {fileID: 7612175408384639925, guid: d1d0190fa2db64e5ab3407b4ffdc097b, type: 3}
+  supplyChest: {fileID: 1715398858032444453, guid: 1b93745fd0de14e72ac4cbe4bc0d48ae, type: 3}
+  weaponChest: {fileID: 2689747271933664494, guid: d1d0190fa2db64e5ab3407b4ffdc097b, type: 3}
   supplyChestsPerPlayer: 1
   weaponChestsPerPlayer: 1
   lifetime: 20

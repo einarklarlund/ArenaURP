@@ -67,7 +67,7 @@ Transform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!212 &7785639904047449257
 SpriteRenderer:
-  serializedVersion: 2
+  serializedVersion: 3
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -124,6 +124,7 @@ SpriteRenderer:
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
   m_SpriteSortPoint: 0
+  m_BlendShapeWeights: []
 --- !u!1 &1819464160124581656
 GameObject:
   m_ObjectHideFlags: 0
@@ -136,7 +137,6 @@ GameObject:
   - component: {fileID: 7287950591717825350}
   - component: {fileID: 5685116796120784747}
   - component: {fileID: 2689747271933664494}
-  - component: {fileID: 7612175408384639925}
   m_Layer: 0
   m_Name: Weapon Chest
   m_TagString: Untagged
@@ -195,26 +195,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 26b716c41e9b56b4baafaf13a523ba2e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: FishNet.Runtime::FishNet.Object.NetworkObject
-  <IsNested>k__BackingField: 0
-  WasActiveDuringEdit: 0
-  WasActiveDuringEdit_Set1: 1
-  <ComponentIndex>k__BackingField: 0
-  <PredictedSpawn>k__BackingField: {fileID: 2689747271933664494}
-  <PredictedOwner>k__BackingField: {fileID: 0}
-  NetworkBehaviours:
-  - {fileID: 2689747271933664494}
-  - {fileID: 7612175408384639925}
-  InitializedParentNetworkBehaviour: {fileID: 0}
-  InitializedNestedNetworkObjects: []
-  RuntimeParentNetworkBehaviour: {fileID: 0}
-  RuntimeChildNetworkBehaviours: []
-  _isNetworked: 1
-  _isSpawnable: 1
-  _isGlobal: 0
-  _initializeOrder: 0
-  _preventDespawnOnDisconnect: 0
-  _defaultDespawnType: 0
-  _initializedTimestamp: -8584083120742609848
   _localLevelOfDetailCalculationType: 0
   _useLevelOfDetail: 0
   _useRootLevelOfDetail: 1
@@ -242,6 +222,25 @@ MonoBehaviour:
     Rotation: {x: 0, y: 0, z: 0, w: 1}
     Scale: {x: 1, y: 1, z: 1}
     IsValid: 1
+  <IsNested>k__BackingField: 0
+  WasActiveDuringEdit: 0
+  WasActiveDuringEdit_Set1: 1
+  <ComponentIndex>k__BackingField: 0
+  <PredictedSpawn>k__BackingField: {fileID: 2689747271933664494}
+  <PredictedOwner>k__BackingField: {fileID: 0}
+  NetworkBehaviours:
+  - {fileID: 2689747271933664494}
+  InitializedParentNetworkBehaviour: {fileID: 0}
+  InitializedNestedNetworkObjects: []
+  RuntimeParentNetworkBehaviour: {fileID: 0}
+  RuntimeChildNetworkBehaviours: []
+  _isNetworked: 1
+  _isSpawnable: 1
+  _isGlobal: 0
+  _initializeOrder: 0
+  _preventDespawnOnDisconnect: 0
+  _defaultDespawnType: 0
+  _initializedTimestamp: -8584083120742609848
 --- !u!114 &2689747271933664494
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -260,6 +259,10 @@ MonoBehaviour:
   _allowSpawning: 1
   _allowDespawning: 1
   kind: 1
+  healthPickup: {fileID: 0}
+  ammoPickup: {fileID: 0}
+  pickupCount: 4
+  launchSpeed: 8
   pool:
   - unlockTime: 0
     weapons:
@@ -299,21 +302,6 @@ MonoBehaviour:
   weaponCount: 1
   dropHeight: 0.75
   dropSpacing: 0.6
---- !u!114 &7612175408384639925
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1819464160124581656}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1c0ba4871bf9740519017a35378ee847, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::TimedChest
-  _componentIndexCache: 1
-  _addedNetworkObject: {fileID: 5685116796120784747}
-  _networkObjectCache: {fileID: 5685116796120784747}
   timerBar: {fileID: 2222545711610970923}
   timerFill: {fileID: 1330374818742276530}
   timerBarFullSizeDistance: 10
@@ -443,7 +431,7 @@ Transform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!212 &7832803973564758073
 SpriteRenderer:
-  serializedVersion: 2
+  serializedVersion: 3
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -500,6 +488,7 @@ SpriteRenderer:
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
   m_SpriteSortPoint: 0
+  m_BlendShapeWeights: []
 --- !u!1 &7370466983022656081
 GameObject:
   m_ObjectHideFlags: 0

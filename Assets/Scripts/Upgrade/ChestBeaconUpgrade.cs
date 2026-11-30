@@ -8,5 +8,5 @@ public sealed class ChestBeaconUpgrade : Upgrade
     [SerializeField] private float bonus = 1f;
 
     // Every client: each draws the beam for its own player only.
-    public override void ApplyTo(ChestTimer chest) => chest.BeamDurationMultiplier += bonus;
+    public override void ApplyTo(Chest chest) => chest.BeamDurationMultiplier += bonus;
 }

@@ -106,7 +106,7 @@ public class SitePickerTests
     {
         foreach (string path in new[] { "Assets/Chests/Supply Chest.prefab", "Assets/Chests/Weapon Chest.prefab" })
         {
-            Bounds footprint = SitePicker.Footprint(AssetDatabase.LoadAssetAtPath<ChestTimer>(path));
+            Bounds footprint = SitePicker.Footprint(AssetDatabase.LoadAssetAtPath<Chest>(path));
             Assert.That(Vector3.Distance(footprint.min, Vector3.zero), Is.LessThan(0.001f), path + " min");
             Assert.That(Vector3.Distance(footprint.size, Vector3.one), Is.LessThan(0.001f), path + " size");
         }

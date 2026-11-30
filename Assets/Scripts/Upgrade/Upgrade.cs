@@ -38,11 +38,9 @@ public abstract class Upgrade : ScriptableObject
     public virtual void ApplyTo(Projectile projectile) { }
 
     /// <summary>
-    /// Called once per stack when the player opens a chest, where it drops: on the opener's client for a supply
-    /// chest, on the server for a weapon chest.
+    /// Called once per stack at two moments: when the player opens a chest, where it drops (the opener's client for
+    /// a supply chest, the server for a weapon chest), and on every client when a chest spawned for the player comes
+    /// alive there. Write only your own field: each is reset by the code that reads it.
     /// </summary>
     public virtual void ApplyTo(Chest chest) { }
-
-    /// <summary>Called once per stack on every client when a chest spawned for the player comes alive there.</summary>
-    public virtual void ApplyTo(ChestTimer chest) { }
 }

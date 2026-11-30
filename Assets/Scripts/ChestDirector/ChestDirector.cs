@@ -17,7 +17,7 @@ public sealed class ChestDirector : NetworkBehaviour
     {
         public Chest.Kind Kind;
         /// <summary>The slot's current chest. Compared with <c>is null</c> to tell "never had one" from "it went away".</summary>
-        public ChestTimer Chest;
+        public Chest Chest;
         /// <summary>When an empty slot may refill, on the network clock.</summary>
         public double NextSpawnTime;
         /// <summary>A slot's first chest starts partway through its life, so a wave of them doesn't expire together.</summary>
@@ -35,9 +35,9 @@ public sealed class ChestDirector : NetworkBehaviour
     public static ChestDirector Instance { get; private set; }
 
     [Tooltip("Must have its origin at a bottom corner of the chest, with the body along local +X, +Y and +Z.")]
-    [SerializeField] private ChestTimer supplyChest;
+    [SerializeField] private Chest supplyChest;
     [Tooltip("Must have its origin at a bottom corner of the chest, with the body along local +X, +Y and +Z.")]
-    [SerializeField] private ChestTimer weaponChest;
+    [SerializeField] private Chest weaponChest;
     [Tooltip("Supply chests each player has, before upgrades.")]
     [SerializeField] private int supplyChestsPerPlayer = 2;
     [Tooltip("Weapon chests each player has, before upgrades.")]
@@ -53,7 +53,7 @@ public sealed class ChestDirector : NetworkBehaviour
     private readonly Dictionary<NetworkPlayer, List<Slot>> slots = new();
     private readonly Dictionary<NetworkPlayer, PlayerRecord> records = new();
     // Every chest this spawned, including those whose player has left: they all go when the match ends.
-    private readonly List<ChestTimer> chests = new();
+    private readonly List<Chest> chests = new();
     private readonly List<NetworkPlayer> departed = new();
     private readonly List<NetworkPlayer> standings = new();
     private readonly System.Random random = new();
@@ -233,7 +233,7 @@ public sealed class ChestDirector : NetworkBehaviour
         bool supply = slot.Kind == Chest.Kind.Supply;
         SitePicker.CornerFor(site, supply ? supplyFootprint : weaponFootprint, out Vector3 position, out Quaternion rotation);
 
-        ChestTimer chest = Instantiate(supply ? supplyChest : weaponChest, position, rotation);
+        Chest chest = Instantiate(supply ? supplyChest : weaponChest, position, rotation);
         Spawn(chest.gameObject);
         SiteClaims.Claim(site, chest.NetworkObject);
 
@@ -253,7 +253,7 @@ public sealed class ChestDirector : NetworkBehaviour
     [Server]
     private void ServerEndSupply()
     {
-        foreach (ChestTimer chest in chests)
+        foreach (Chest chest in chests)
         {
             if (chest != null && chest.IsSpawned)
                 chest.Despawn();
