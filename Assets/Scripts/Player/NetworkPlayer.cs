@@ -338,15 +338,8 @@ public sealed class NetworkPlayer : NetworkBehaviour
             upgradeCatalogue[id].ApplyTo(projectile);
     }
 
-    /// <summary>For a supply chest this player is opening.</summary>
-    public void ApplyUpgradesTo(SupplyChest chest)
-    {
-        foreach (byte id in Upgrades)
-            upgradeCatalogue[id].ApplyTo(chest);
-    }
-
-    /// <summary>For a weapon chest this player opened.</summary>
-    public void ApplyUpgradesTo(WeaponChest chest)
+    /// <summary>For a chest this player is opening.</summary>
+    public void ApplyUpgradesTo(Chest chest)
     {
         foreach (byte id in Upgrades)
             upgradeCatalogue[id].ApplyTo(chest);

@@ -11,9 +11,10 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: ba665506de168465e94fb892d3176fdd, type: 3}
   m_Name: Supply Bounty
-  m_EditorClassIdentifier: Assembly-CSharp::SupplyChestUpgrade
+  m_EditorClassIdentifier: Assembly-CSharp::ChestBountyUpgrade
   displayName: Supply Bounty
   description: More health and ammo from supply chests.
   maxStacks: 0
   weight: 1
+  kind: 0
   bonus: 1

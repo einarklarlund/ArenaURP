@@ -664,10 +664,8 @@ public class Pawn : NetworkBehaviour
                 pickupRange, pickupLayers, QueryTriggerInteraction.Ignore))
             return null;
 
-        if (hit.collider.TryGetComponent(out SupplyChest chest))
+        if (hit.collider.TryGetComponent(out Chest chest))
             return chest;
-        if (hit.collider.TryGetComponent(out WeaponChest weaponChest))
-            return weaponChest;
 
         Rigidbody body = hit.collider.attachedRigidbody;
         if (body != null && body.TryGetComponent(out Weapon weapon) && weapon.IsFree)
@@ -681,11 +679,8 @@ public class Pawn : NetworkBehaviour
     {
         switch (FindInteractable())
         {
-            case SupplyChest chest:
+            case Chest chest:
                 chest.Open(this);
-                break;
-            case WeaponChest weaponChest:
-                weaponChest.Open(this);
                 break;
             case Weapon weapon:
                 PickUp(weapon);

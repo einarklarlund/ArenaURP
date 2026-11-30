@@ -313,12 +313,13 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 3c434df604aca4bae887362d75816b00, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SupplyChest
+  m_EditorClassIdentifier: Assembly-CSharp::Chest
   _componentIndexCache: 0
   _addedNetworkObject: {fileID: 2208817973052783105}
   _networkObjectCache: {fileID: 2208817973052783105}
   _allowSpawning: 1
   _allowDespawning: 1
+  kind: 0
   healthPickup: {fileID: 3788328176922819227, guid: e232d54508a3e4b399e0f6fa4658e2d1, type: 3}
   ammoPickup: {fileID: 3788328176922819227, guid: 9f7fd3401262446e48355029c60bcf44, type: 3}
   pickupCount: 4

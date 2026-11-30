@@ -251,14 +251,15 @@ MonoBehaviour:
   m_GameObject: {fileID: 1819464160124581656}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: b09c2f95678c447d0b076b3c02474fed, type: 3}
+  m_Script: {fileID: 11500000, guid: 3c434df604aca4bae887362d75816b00, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::WeaponChest
+  m_EditorClassIdentifier: Assembly-CSharp::Chest
   _componentIndexCache: 0
   _addedNetworkObject: {fileID: 5685116796120784747}
   _networkObjectCache: {fileID: 5685116796120784747}
   _allowSpawning: 1
   _allowDespawning: 1
+  kind: 1
   pool:
   - unlockTime: 0
     weapons:

@@ -13,11 +13,9 @@ using UnityEngine;
 /// </summary>
 public sealed class ChestDirector : NetworkBehaviour
 {
-    private enum ChestKind { Supply, Weapon }
-
     private sealed class Slot
     {
-        public ChestKind Kind;
+        public Chest.Kind Kind;
         /// <summary>The slot's current chest. Compared with <c>is null</c> to tell "never had one" from "it went away".</summary>
         public ChestTimer Chest;
         /// <summary>When an empty slot may refill, on the network clock.</summary>
@@ -184,11 +182,11 @@ public sealed class ChestDirector : NetworkBehaviour
     private void ServerResizeSlots(NetworkPlayer player, List<Slot> playerSlots)
     {
         records.TryGetValue(player, out PlayerRecord record);
-        ServerResizeSlots(playerSlots, ChestKind.Supply, supplyChestsPerPlayer + (record?.ExtraSupplyChests ?? 0));
-        ServerResizeSlots(playerSlots, ChestKind.Weapon, weaponChestsPerPlayer + (record?.ExtraWeaponChests ?? 0));
+        ServerResizeSlots(playerSlots, Chest.Kind.Supply, supplyChestsPerPlayer + (record?.ExtraSupplyChests ?? 0));
+        ServerResizeSlots(playerSlots, Chest.Kind.Weapon, weaponChestsPerPlayer + (record?.ExtraWeaponChests ?? 0));
     }
 
-    private void ServerResizeSlots(List<Slot> playerSlots, ChestKind kind, int count)
+    private void ServerResizeSlots(List<Slot> playerSlots, Chest.Kind kind, int count)
     {
         int have = playerSlots.FindAll(slot => slot.Kind == kind).Count;
         for (; have < count; have++)
@@ -232,7 +230,7 @@ public sealed class ChestDirector : NetworkBehaviour
         if (contender < 0 || !SitePicker.TryPick(rooms, scorer.WeightsFor(contender), null, SiteClaims.IsFree, random, out ChestSite site))
             return false;
 
-        bool supply = slot.Kind == ChestKind.Supply;
+        bool supply = slot.Kind == Chest.Kind.Supply;
         SitePicker.CornerFor(site, supply ? supplyFootprint : weaponFootprint, out Vector3 position, out Quaternion rotation);
 
         ChestTimer chest = Instantiate(supply ? supplyChest : weaponChest, position, rotation);

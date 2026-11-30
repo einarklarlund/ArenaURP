@@ -7,7 +7,7 @@ using UnityEngine;
 /// <summary>
 /// Gives a chest a limited life: the server despawns it once <see cref="ExpireTime"/> passes.
 /// <see cref="ChestDirector"/> spawns the chest and starts its life. Opening the chest is the job
-/// of its <see cref="SupplyChest"/> or <see cref="WeaponChest"/>; if the server's expiry lands first,
+/// of its <see cref="Chest"/>; if the server's expiry lands first,
 /// the open doesn't happen.
 /// On clients it shows the life running out on a bar above the chest, and a beam that marks
 /// where the chest appeared. Both run off the synced times, so a late joiner sees them where
