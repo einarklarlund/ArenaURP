@@ -78,6 +78,64 @@ public static class SourceMovement
             wishSpeed = maxSpeed;
     }
 
+    /// <summary>
+    /// Resolves airborne wish direction and speed. When <paramref name="allowForwardBackStrafe"/> is true and the
+    /// player is holding W or S while already moving faster than <paramref name="airSpeedCap"/> along that axis,
+    /// redirects the wish laterally (following A/D when held, or <paramref name="deltaYaw"/> when only W/S is held)
+    /// so W / W+A / W+D and S / S+A / S+D produce the exact same air-strafe turning and XZ speed gain as A/D alone.
+    /// </summary>
+    public static void AirWish(
+        Vector3 velocity,
+        Quaternion yaw,
+        Vector2 move,
+        float maxSpeed,
+        float airSpeedCap,
+        float deltaYaw,
+        bool allowForwardBackStrafe,
+        out Vector3 wishDir,
+        out float wishSpeed)
+    {
+        SplitWish(WishVelocity(yaw, move), maxSpeed, out wishDir, out wishSpeed);
+        if (!allowForwardBackStrafe || Mathf.Abs(move.y) < 1e-4f)
+            return;
+
+        Vector3 forward = Flat(yaw * Vector3.forward);
+        Vector3 right = Flat(yaw * Vector3.right);
+        Vector3 flatVelocity = new(velocity.x, 0f, velocity.z);
+
+        float forwardSign = Mathf.Sign(move.y);
+        // Only redirect once speed along the pressed W/S axis exceeds the air speed cap;
+        // below it (standing jump or air-braking against velocity), normal forward/back wish still applies.
+        if (Vector3.Dot(flatVelocity, forward * forwardSign) <= airSpeedCap)
+            return;
+
+        if (Mathf.Abs(move.x) > 1e-4f)
+        {
+            wishDir = right * Mathf.Sign(move.x);
+        }
+        else if (Mathf.Abs(deltaYaw) > 1e-4f)
+        {
+            // Turning right (+deltaYaw) rotates +forward toward +right, and -forward toward -right.
+            wishDir = right * (forwardSign * Mathf.Sign(deltaYaw));
+        }
+    }
+
+    /// <summary>Heading angle (degrees, clockwise from +Z) of <paramref name="yaw"/> on the XZ plane.</summary>
+    public static float YawDegrees(Quaternion yaw)
+    {
+        Vector3 forward = yaw * Vector3.forward;
+        return Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+    }
+
+    /// <summary>Shortest signed angle difference (degrees, in (-180, 180]) from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    public static float DeltaAngle(float from, float to)
+    {
+        float delta = (to - from) % 360f;
+        if (delta > 180f) delta -= 360f;
+        else if (delta <= -180f) delta += 360f;
+        return delta;
+    }
+
     /// <summary>HL2 single player's jump bonus (CheckJumpButton, HL2_DLL): a share of the forward move, added along the
     /// view's forward, capped so it doesn't push flat speed past maxSpeed * (1 + share). The cap can make the bonus
     /// negative, and backwards moves flip its sign: together, that is accelerated back-hopping.</summary>

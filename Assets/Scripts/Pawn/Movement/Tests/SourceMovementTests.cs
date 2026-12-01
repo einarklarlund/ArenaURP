@@ -447,4 +447,150 @@ public class SourceMovementTests
         Assert.AreEqual(320f, Flat(state.Velocity), 1e-2f);
         Assert.AreEqual(100f - 25f * 66 * Dt, state.SuitPower, 1e-2f);
     }
+
+    private static MovementState RunAirStrafe(Vector3 initialVelocity, Vector2 moveInput, float yawStepPerTick, int ticks, MovementConfig? configOverride = null)
+    {
+        MovementConfig config = configOverride ?? Config();
+        FlatFloor body = new() { Feet = new Vector3(0f, 1e5f, 0f) };
+        MovementState state = MovementState.Initial(config);
+        state.Velocity = initialVelocity;
+        state.PreviousYaw = 0f;
+        state.HasPreviousYaw = true;
+
+        MovementInputData input = new() { Move = moveInput };
+        float yaw = 0f;
+        for (int i = 0; i < ticks; i++)
+        {
+            yaw += yawStepPerTick;
+            MovementProcessor.Tick(ref state, body, input, config, Quaternion.Euler(0f, yaw, 0f), 1f, Vector3.zero, Dt);
+        }
+
+        return state;
+    }
+
+    [Test]
+    public void AirStrafe_ForwardOnly_MatchesClassicADStrafe()
+    {
+        Vector3 start = new(0f, 0f, 300f);
+
+        MovementState classicRight = RunAirStrafe(start, new Vector2(1f, 0f), +4f, 60);
+        MovementState wRight = RunAirStrafe(start, new Vector2(0f, 1f), +4f, 60);
+        Assert.Greater(Flat(wRight.Velocity), 350f);
+        Assert.AreEqual(classicRight.Velocity.x, wRight.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicRight.Velocity.z, wRight.Velocity.z, 1e-3f);
+
+        MovementState classicLeft = RunAirStrafe(start, new Vector2(-1f, 0f), -4f, 60);
+        MovementState wLeft = RunAirStrafe(start, new Vector2(0f, 1f), -4f, 60);
+        Assert.Greater(Flat(wLeft.Velocity), 350f);
+        Assert.AreEqual(classicLeft.Velocity.x, wLeft.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicLeft.Velocity.z, wLeft.Velocity.z, 1e-3f);
+    }
+
+    [Test]
+    public void AirStrafe_ForwardDiagonal_MatchesClassicADStrafe()
+    {
+        Vector3 start = new(0f, 0f, 300f);
+        Vector2 diagRight = new Vector2(1f, 1f).normalized;
+        Vector2 diagLeft = new Vector2(-1f, 1f).normalized;
+
+        MovementState classicRight = RunAirStrafe(start, new Vector2(1f, 0f), +4f, 60);
+        MovementState wdRight = RunAirStrafe(start, diagRight, +4f, 60);
+        Assert.AreEqual(classicRight.Velocity.x, wdRight.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicRight.Velocity.z, wdRight.Velocity.z, 1e-3f);
+
+        MovementState classicLeft = RunAirStrafe(start, new Vector2(-1f, 0f), -4f, 60);
+        MovementState waLeft = RunAirStrafe(start, diagLeft, -4f, 60);
+        Assert.AreEqual(classicLeft.Velocity.x, waLeft.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicLeft.Velocity.z, waLeft.Velocity.z, 1e-3f);
+    }
+
+    [Test]
+    public void AirStrafe_BackwardsAndDiagonal_MatchesClassicBackwardsStrafe()
+    {
+        Vector3 start = new(0f, 0f, -300f);
+
+        // Turning right swings -forward toward -right (classic A + turn right)
+        MovementState classicBackRight = RunAirStrafe(start, new Vector2(-1f, 0f), +4f, 60);
+        MovementState sRight = RunAirStrafe(start, new Vector2(0f, -1f), +4f, 60);
+        MovementState saRight = RunAirStrafe(start, new Vector2(-1f, -1f).normalized, +4f, 60);
+
+        Assert.Greater(Flat(sRight.Velocity), 350f);
+        Assert.AreEqual(classicBackRight.Velocity.x, sRight.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicBackRight.Velocity.z, sRight.Velocity.z, 1e-3f);
+        Assert.AreEqual(classicBackRight.Velocity.x, saRight.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicBackRight.Velocity.z, saRight.Velocity.z, 1e-3f);
+
+        // Velocity curved with -facing
+        Vector3 backFacing = Quaternion.Euler(0f, 240f, 0f) * Vector3.back;
+        Vector3 heading = new Vector3(sRight.Velocity.x, 0f, sRight.Velocity.z).normalized;
+        Assert.Greater(Vector3.Dot(heading, backFacing), 0.7f);
+
+        // Turning left swings -forward toward +right (classic D + turn left)
+        MovementState classicBackLeft = RunAirStrafe(start, new Vector2(1f, 0f), -4f, 60);
+        MovementState sLeft = RunAirStrafe(start, new Vector2(0f, -1f), -4f, 60);
+        MovementState sdLeft = RunAirStrafe(start, new Vector2(1f, -1f).normalized, -4f, 60);
+
+        Assert.Greater(Flat(sLeft.Velocity), 350f);
+        Assert.AreEqual(classicBackLeft.Velocity.x, sLeft.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicBackLeft.Velocity.z, sLeft.Velocity.z, 1e-3f);
+        Assert.AreEqual(classicBackLeft.Velocity.x, sdLeft.Velocity.x, 1e-3f);
+        Assert.AreEqual(classicBackLeft.Velocity.z, sdLeft.Velocity.z, 1e-3f);
+    }
+
+    [Test]
+    public void AirStrafe_ForwardBackDisabled_WOnlyDoesNotGainSpeed()
+    {
+        MovementConfig classic = Config();
+        classic.AllowForwardBackAirStrafe = false;
+
+        MovementState wOnly = RunAirStrafe(new Vector3(0f, 0f, 300f), new Vector2(0f, 1f), +2f, 20, classic);
+        Assert.AreEqual(300f, Flat(wOnly.Velocity), 1e-2f);
+    }
+
+    [Test]
+    public void AirStrafe_HoldingSWhileMovingForward_StillAirBrakes()
+    {
+        MovementState braked = RunAirStrafe(new Vector3(0f, 0f, 300f), new Vector2(0f, -1f), 0f, 10);
+        Assert.Less(Flat(braked.Velocity), 200f);
+    }
+
+    [Test]
+    public void BunnyHop_UncappedWithWAirStrafe_BuildsXZSpeedAcrossHops()
+    {
+        MovementConfig config = Config();
+        config.JumpForwardBoost = false;
+        config.JumpEnergyCost = 0f;
+        config.AllowForwardBackAirStrafe = true;
+
+        FlatFloor body = new();
+        MovementState state = Grounded(new Vector3(0f, 0f, 190f));
+        state.PreviousYaw = 0f;
+        state.HasPreviousYaw = true;
+
+        float yaw = 0f;
+        int hops = 0;
+        bool wasGrounded = true;
+
+        for (int i = 0; i < 240; i++)
+        {
+            // Gently curve right while airborne, holding W and chaining buffered jumps
+            if (!state.IsGrounded)
+                yaw += 2.5f;
+
+            MovementInputData input = new()
+            {
+                Move = new Vector2(0f, 1f),
+                Jump = i % 2 == 0,
+                JumpPressed = i % 2 == 0,
+            };
+            MovementProcessor.Tick(ref state, body, input, config, Quaternion.Euler(0f, yaw, 0f), 1f, Vector3.zero, Dt);
+
+            if (wasGrounded && !state.IsGrounded)
+                hops++;
+            wasGrounded = state.IsGrounded;
+        }
+
+        Assert.GreaterOrEqual(hops, 4);
+        Assert.Greater(Flat(state.Velocity), 320f, $"Expected XZ speed growth across hops, got {Flat(state.Velocity)}");
+    }
 }

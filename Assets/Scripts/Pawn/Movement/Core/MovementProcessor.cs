@@ -70,10 +70,13 @@ public static class MovementProcessor
 
         state.Velocity = SourceMovement.ClampVelocity(state.Velocity, config.MaxVelocity * u);
 
+        float yawDegrees = SourceMovement.YawDegrees(yaw);
+        float deltaYaw = state.HasPreviousYaw ? SourceMovement.DeltaAngle(state.PreviousYaw, yawDegrees) : 0f;
+
         if (state.IsGrounded)
             WalkMove(ref state, body, config, yaw, move, maxSpeed, dt);
         else
-            AirMove(ref state, body, config, yaw, move, maxSpeed, dt);
+            AirMove(ref state, body, config, yaw, move, maxSpeed, deltaYaw, dt);
 
         CategorizePosition(ref state, body, config);
 
@@ -84,9 +87,11 @@ public static class MovementProcessor
         if (state.IsGrounded)
             state.Velocity.y = 0f;
 
-        // FinishMove: this tick's buttons are next tick's old buttons
+        // FinishMove: this tick's buttons and yaw become next tick's previous state
         state.JumpWasHeld = input.Jump;
         state.JumpBuffer = Mathf.Max(0f, state.JumpBuffer - dt);
+        state.PreviousYaw = yawDegrees;
+        state.HasPreviousYaw = true;
 
         float eyeUnits = Mathf.Lerp(config.StandEyeHeight, config.CrouchEyeHeight, SourceMovement.SimpleSpline(state.DuckFraction));
         state.EyeHeight = eyeUnits * u;
@@ -182,11 +187,13 @@ public static class MovementProcessor
     }
 
     private static void AirMove(ref MovementState state, IMovementBody body, in MovementConfig config, Quaternion yaw,
-        Vector2 move, float maxSpeed, float dt)
+        Vector2 move, float maxSpeed, float deltaYaw, float dt)
     {
-        SourceMovement.SplitWish(SourceMovement.WishVelocity(yaw, move), maxSpeed, out Vector3 wishDir, out float wishSpeed);
+        float airSpeedCap = config.AirSpeedCap * config.MetersPerUnit;
+        SourceMovement.AirWish(state.Velocity, yaw, move, maxSpeed, airSpeedCap, deltaYaw,
+            config.AllowForwardBackAirStrafe, out Vector3 wishDir, out float wishSpeed);
         state.Velocity = SourceMovement.AirAccelerate(state.Velocity, wishDir, wishSpeed, config.AirAccelerate,
-            config.AirSpeedCap * config.MetersPerUnit, dt);
+            airSpeedCap, dt);
 
         Hits.Clear();
         body.Move(state.Velocity * dt, Hits);

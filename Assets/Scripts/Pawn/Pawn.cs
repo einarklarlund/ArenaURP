@@ -804,7 +804,13 @@ public class Pawn : NetworkBehaviour
         _jumpPressedLatched |= inputData.JumpPressed;
         _tickAccumulator = Mathf.Min(_tickAccumulator + Time.deltaTime, MaxMovementCatchUp);
 
-        while (_tickAccumulator >= tick)
+        int ticks = Mathf.FloorToInt(_tickAccumulator / tick);
+        float startYaw = _movement.HasPreviousYaw
+            ? _movement.PreviousYaw
+            : SourceMovement.YawDegrees(transform.rotation);
+        float targetYaw = SourceMovement.YawDegrees(transform.rotation);
+
+        for (int i = 1; i <= ticks; i++)
         {
             _tickAccumulator -= tick;
 
@@ -817,7 +823,9 @@ public class Pawn : NetworkBehaviour
             _previousFeet = _body.Feet;
             _previousEyeHeight = _movement.EyeHeight;
 
-            MovementProcessor.Tick(ref _movement, _body, in tickInput, in config, transform.rotation,
+            // Spread this frame's yaw change evenly across sub-ticks so air-strafing stays smooth at any framerate.
+            float tickYaw = ticks > 1 ? Mathf.LerpAngle(startYaw, targetYaw, (float)i / ticks) : targetYaw;
+            MovementProcessor.Tick(ref _movement, _body, in tickInput, in config, Quaternion.Euler(0f, tickYaw, 0f),
                 MoveSpeedMultiplier, _pendingImpulse, tick);
             _pendingImpulse = Vector3.zero;
 

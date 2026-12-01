@@ -37,6 +37,10 @@ public struct MovementState
     /// <summary>Eye height above the feet in metres, for the camera.</summary>
     public float EyeHeight;
 
+    /// <summary>Yaw angle (degrees) from the previous movement tick, used to detect turning during W/S air-strafing.</summary>
+    public float PreviousYaw;
+    public bool HasPreviousYaw;
+
     public static MovementState Initial(in MovementConfig config) => new()
     {
         GroundNormal = Vector3.up,

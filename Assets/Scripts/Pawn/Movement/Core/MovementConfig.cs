@@ -53,6 +53,10 @@ public struct MovementConfig
              "What makes air-strafing work.")]
     public float AirSpeedCap;
 
+    [Tooltip("Allows air-strafing while holding W, W+A, W+D, S, S+A, or S+D instead of requiring A/D alone. " +
+             "Uses the same Source AirAccelerate speed and turning math.")]
+    public bool AllowForwardBackAirStrafe;
+
     [Tooltip("sv_gravity.")]
     public float Gravity;
 
@@ -136,6 +140,7 @@ public struct MovementConfig
         MinGroundNormalY = 0.7f,
         AirAccelerate = 10f,
         AirSpeedCap = 30f,
+        AllowForwardBackAirStrafe = true,
         Gravity = 600f,
         JumpSpeed = 160f,
         JumpBufferTime = 0.1f,
