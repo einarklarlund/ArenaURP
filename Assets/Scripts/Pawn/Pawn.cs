@@ -97,6 +97,13 @@ public class Pawn : NetworkBehaviour
     private readonly SyncVar<Weapon.Slot> _syncedHeldSlot =
         new(Weapon.Slot.Primary, new SyncTypeSettings(WritePermission.ServerOnly));
     private Weapon.Slot _ownerHeldSlot = Weapon.Slot.Primary;
+    // Whether the trigger is held. Owner updates immediately; server carries transitions to everyone else.
+    private readonly SyncVar<bool> _syncedIsFiring =
+        new(false, new SyncTypeSettings(WritePermission.ServerOnly));
+    private bool _ownerIsFiring;
+
+    /// <summary>Whether this pawn is currently holding its fire trigger.</summary>
+    public bool IsFiring => IsOwner ? _ownerIsFiring : _syncedIsFiring.Value;
     // The free weapon this pawn's owner asked to pick up; it goes in hand when its hold arrives. Owner only.
     private Weapon _pendingPickup;
     private float _lastScrollAt = float.NegativeInfinity;
@@ -419,6 +426,9 @@ public class Pawn : NetworkBehaviour
         _pendingImpulse = Vector3.zero;
         ResetMovement();
         _ownerHeldSlot = Weapon.Slot.Primary;
+        _ownerIsFiring = false;
+        if (asServer)
+            _syncedIsFiring.Value = false;
         _pendingPickup = null;
         _lastScrollAt = float.NegativeInfinity;
         _interactTarget = null;
@@ -560,6 +570,7 @@ public class Pawn : NetworkBehaviour
             return;
 
         _isPaused = true;
+        SetIsFiring(false);
         InputManager.PawnControls.Disable();
         // The pause key still closes the menu.
         InputManager.PawnControls.Pause.Enable();
@@ -612,10 +623,28 @@ public class Pawn : NetworkBehaviour
     private void HandleTriggers(bool canAttack)
     {
         var attack = InputManager.PawnControls.Attack;
+        bool firing = canAttack && attack.IsPressed();
+        SetIsFiring(firing);
 
         Weapon held = PrimaryWeapon;
         if (held != null)
-            held.TickTrigger(this, canAttack && attack.IsPressed(), canAttack && attack.WasPressedThisFrame());
+            held.TickTrigger(this, firing, canAttack && attack.WasPressedThisFrame());
+    }
+
+    private void SetIsFiring(bool firing)
+    {
+        if (_ownerIsFiring == firing)
+            return;
+
+        _ownerIsFiring = firing;
+        if (IsSpawned)
+            ServerSetIsFiring(firing);
+    }
+
+    [ServerRpc]
+    private void ServerSetIsFiring(bool firing)
+    {
+        _syncedIsFiring.Value = firing;
     }
 
     private void HandleReload(PreciseTick tick)

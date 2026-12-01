@@ -152,7 +152,8 @@ public class Weapon : NetworkBehaviour
     private NetworkPlayer _reloadingPlayer; // pays for the reload in progress
     private bool _isStowed; // held, but in the slot that isn't in hand
     private bool _animatorNeedsReset; // a reload was cut off by stowing; its clip may still be mid-play
-    private float _hasteUntil; // Time.time until which the weapon fires at hasteFireRate
+    private float _hasteUntil; // Time.time until which the weapon fires at _hasteMultiplier
+    private float _hasteMultiplier = 1f;
     private Pawn _upgradedBy; // the holder whose player's upgrades this weapon carries
     private bool _wasHeld; // server only: a weapon pays out its pickup ammo on its first hold only
     private Renderer[] _renderers;
@@ -166,7 +167,7 @@ public class Weapon : NetworkBehaviour
 
     private bool HasClip => clipSize > 0;
     private bool IsBursting => _burstShotsLeft > 0;
-    private float FireRate => Time.time < _hasteUntil ? hasteFireRate : 1f;
+    private float FireRate => Time.time < _hasteUntil ? _hasteMultiplier : 1f;
     private int ShotsPerPull => fireMode is FireMode.Burst or FireMode.BurstAutomatic ? burstCount : 1;
 
     // -------------------- API - INPUT --------------------
@@ -226,7 +227,28 @@ public class Weapon : NetworkBehaviour
     /// <summary>Fires at <see cref="hasteFireRate"/> for the next <paramref name="duration"/> seconds.</summary>
     public void ApplyHaste(float duration)
     {
+        ApplyFireRateBoost(hasteFireRate, duration);
+    }
+
+    /// <summary>Temporarily multiplies fire rate by <paramref name="multiplier"/> for <paramref name="duration"/> seconds.</summary>
+    public void ApplyFireRateBoost(float multiplier, float duration)
+    {
+        _hasteMultiplier = Mathf.Max(1f, multiplier);
         _hasteUntil = Time.time + duration;
+    }
+
+    /// <summary>Server: delivers a temporary fire-rate boost to this weapon's owning peer.</summary>
+    [Server]
+    public void ServerApplyFireRateBoost(float multiplier, float duration)
+    {
+        if (Owner.IsValid)
+            TargetApplyFireRateBoost(Owner, multiplier, duration);
+    }
+
+    [TargetRpc]
+    private void TargetApplyFireRateBoost(NetworkConnection target, float multiplier, float duration)
+    {
+        ApplyFireRateBoost(multiplier, duration);
     }
 
     // -------------------- API - ANIMATION --------------------
@@ -471,6 +493,7 @@ public class Weapon : NetworkBehaviour
 
         spreadMultiplier = 1f;
         _hasteUntil = 0f;
+        _hasteMultiplier = 1f;
 
         NetworkPlayer player = Holder != null ? Holder.ControllingPlayer.Value : null;
         if (player != null)

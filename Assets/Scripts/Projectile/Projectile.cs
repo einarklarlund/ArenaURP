@@ -282,15 +282,19 @@ public class Projectile : NetworkBehaviour
             if (hasteOnHitDuration > 0f && owningPawn != null && owningPawn.PrimaryWeapon != null)
                 owningPawn.PrimaryWeapon.ApplyHaste(hasteOnHitDuration);
         }
-        else if (hit.collider.TryGetComponent<ExperienceCapsule>(out var capsule))
+        else if (hit.collider.GetComponentInParent<DestructibleHurtbox>() is DestructibleHurtbox hurtbox)
         {
-            capsule.TakeDamage(new DamageInfo()
+            // Outer shell colliders on a destructible hierarchy block the projectile without dealing damage.
+            if (hurtbox.IsHurtboxCollider(hit.collider))
             {
-                Amount = damage,
-                Attacker = owningPawn != null ? owningPawn.ControllingPlayer.Value : null,
-                HitPoint = hit.point,
-                Direction = transform.forward
-            });
+                hurtbox.TakeDamage(new DamageInfo()
+                {
+                    Amount = damage,
+                    Attacker = owningPawn != null ? owningPawn.ControllingPlayer.Value : null,
+                    HitPoint = hit.point,
+                    Direction = transform.forward
+                });
+            }
         }
 
         Vector3 point = hit.point;

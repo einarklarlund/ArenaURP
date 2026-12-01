@@ -15,7 +15,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
 {
     private sealed class Capsule
     {
-        public ExperienceCapsule Instance;
+        public DestructibleHurtbox Instance;
         public int Room;
     }
 
@@ -39,7 +39,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
     /// <summary>The server's director, for upgrades that change a player's capsule count. Null on clients.</summary>
     public static ExperienceCapsuleDirector Instance { get; private set; }
 
-    [SerializeField] private ExperienceCapsule experienceCapsule;
+    [SerializeField] private DestructibleHurtbox experienceCapsule;
     [Tooltip("Capsules each player has before upgrades, each in a different room next to theirs. A broken one is replaced at once; capsules have no timer.")]
     [SerializeField] private int capsulesPerPlayer = 2;
     [Tooltip("Seconds an owed capsule with no free site waits before it tries again, picked at random in [x, y].")]
@@ -50,7 +50,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
 
     private readonly Dictionary<NetworkPlayer, PlayerCapsules> players = new();
     private readonly Dictionary<NetworkPlayer, PlayerRecord> records = new();
-    private readonly List<ExperienceCapsule> capsules = new();
+    private readonly List<DestructibleHurtbox> capsules = new();
     private readonly List<NetworkPlayer> departed = new();
     private readonly List<int> avoid = new();
     private readonly List<NetworkPlayer> standings = new();
@@ -230,7 +230,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
                 }
             }
 
-            ExperienceCapsule capsule = Instantiate(experienceCapsule, site.Position + Vector3.up * lift,
+            DestructibleHurtbox capsule = Instantiate(experienceCapsule, site.Position + Vector3.up * lift,
                 Quaternion.Euler(0f, site.YawDegrees, 0f));
             Spawn(capsule.gameObject);
             SiteClaims.Claim(site, capsule.NetworkObject);
@@ -247,7 +247,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
     [Server]
     private void ServerEndSupply()
     {
-        foreach (ExperienceCapsule capsule in capsules)
+        foreach (DestructibleHurtbox capsule in capsules)
         {
             if (capsule != null && capsule.IsSpawned)
                 capsule.Despawn();
@@ -265,7 +265,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
     }
 
     /// <summary>How far above the ground the capsule's origin goes so its bottom rests on it.</summary>
-    private static float Lift(ExperienceCapsule prefab)
+    private static float Lift(DestructibleHurtbox prefab)
     {
         CapsuleCollider body = prefab.GetComponentInChildren<CapsuleCollider>(true);
         if (body == null) return 1f;

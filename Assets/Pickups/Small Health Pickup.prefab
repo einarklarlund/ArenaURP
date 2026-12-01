@@ -153,6 +153,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f623df93551ae464d8f306c81dc11bd4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Pickup
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 0}
+  _networkObjectCache: {fileID: 0}
   kind: 0
   healthAmount: 2
   ammoRewards:
@@ -167,6 +170,11 @@ MonoBehaviour:
   - type: 4
     amount: 5
   experienceAmount: 1
+  magnetForce: 18
+  magnetMaxSpeed: 14
+  magnetDamping: 1.5
+  fireRateMultiplier: 1.5
+  fireRateDuration: 8
   tumbleDuration: 0.5
   homingSpeed: 40
   collectDistance: 0.75

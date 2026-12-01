@@ -34,13 +34,25 @@ public class PickupEditor : Editor
 
     private bool IsShown(string propertyName)
     {
+        if (_kind.hasMultipleDifferentValues)
+            return true;
+
+        Pickup.Kind selected = (Pickup.Kind)_kind.enumValueIndex;
+        if (propertyName == "homingSpeed")
+            return selected != Pickup.Kind.DevilDaggers;
+
         Pickup.Kind? owner = propertyName switch
         {
             "healthAmount" => Pickup.Kind.Health,
             "ammoRewards" => Pickup.Kind.Ammo,
             "experienceAmount" => Pickup.Kind.Experience,
+            "magnetForce" => Pickup.Kind.DevilDaggers,
+            "magnetMaxSpeed" => Pickup.Kind.DevilDaggers,
+            "magnetDamping" => Pickup.Kind.DevilDaggers,
+            "fireRateMultiplier" => Pickup.Kind.DevilDaggers,
+            "fireRateDuration" => Pickup.Kind.DevilDaggers,
             _ => null,
         };
-        return owner == null || _kind.hasMultipleDifferentValues || (Pickup.Kind)_kind.enumValueIndex == owner;
+        return owner == null || selected == owner;
     }
 }
