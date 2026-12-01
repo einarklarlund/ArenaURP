@@ -143,9 +143,10 @@ public sealed class UIManager : MonoBehaviour
                 Show<PostgameCountdownView>();
                 break;
             case MatchState.During:
-                // Every player picks upgrades before their first spawn, so there may be no pawn yet.
+                // Modes with upgrades show FirstSpawnView while pawnless; otherwise go straight to MainView.
                 NetworkPlayer local = NetworkPlayer.LocalInstance;
-                if (local != null && local.ControlledPawn.Value == null)
+                bool usesUpgrades = MatchManager.Instance == null || MatchManager.Instance.UsesUpgrades;
+                if (usesUpgrades && local != null && local.ControlledPawn.Value == null)
                     Show<FirstSpawnView>();
                 else
                     Show<MainView>();
@@ -163,11 +164,16 @@ public sealed class UIManager : MonoBehaviour
         Show<DeathView>();
     }
 
-    // Picking upgrades before a spawn. After a death DeathView is the pick screen (the death and the pick timer
-    // arrive in either order); otherwise this is the first spawn of the match.
+    // Picking upgrades before a spawn, or direct respawn timer after death when upgrades are disabled.
     private void HandleRespawnTimerStarted(double endTime)
     {
         if (currentView is DeathView) return;
+        if (MatchManager.Instance != null && !MatchManager.Instance.UsesUpgrades)
+        {
+            if (DeferWhileLoading(Show<DeathView>)) return;
+            Show<DeathView>();
+            return;
+        }
         if (DeferWhileLoading(Show<FirstSpawnView>)) return;
         Show<FirstSpawnView>();
     }

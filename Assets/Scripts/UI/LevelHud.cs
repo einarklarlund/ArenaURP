@@ -13,9 +13,11 @@ public sealed class LevelHud : MonoBehaviour
 
     private void OnEnable()
     {
+        NetworkUIEvents.OnGameModeChanged += HandleGameModeChanged;
         NetworkUIEvents.OnLocalExperienceChanged += RefreshLevel;
         NetworkUIEvents.OnLocalUpgradeOfferChanged += RefreshPanel;
 
+        ApplyModeVisibility();
         NetworkPlayer player = NetworkPlayer.LocalInstance;
         RefreshLevel(player != null ? player.Experience : 0);
         RefreshPanel();
@@ -23,18 +25,43 @@ public sealed class LevelHud : MonoBehaviour
 
     private void OnDisable()
     {
+        NetworkUIEvents.OnGameModeChanged -= HandleGameModeChanged;
         NetworkUIEvents.OnLocalExperienceChanged -= RefreshLevel;
         NetworkUIEvents.OnLocalUpgradeOfferChanged -= RefreshPanel;
     }
 
+    private void HandleGameModeChanged(GameMode mode)
+    {
+        ApplyModeVisibility();
+        RefreshPanel();
+    }
+
+    private void ApplyModeVisibility()
+    {
+        bool show = MatchManager.Instance == null || MatchManager.Instance.ShowsProgressionHud;
+        if (levelText != null)
+            levelText.gameObject.SetActive(show);
+        if (!show && levelUpPanel != null)
+            levelUpPanel.SetActive(false);
+    }
+
     private void RefreshLevel(int experience)
     {
+        if (MatchManager.Instance != null && !MatchManager.Instance.ShowsProgressionHud)
+            return;
+
         int level = Levels.ForExperience(experience);
         levelText.text = $"LV {level}  {experience}/{Levels.Threshold(level + 1)}";
     }
 
     private void RefreshPanel()
     {
+        if (MatchManager.Instance != null && !MatchManager.Instance.ShowsProgressionHud)
+        {
+            levelUpPanel.SetActive(false);
+            return;
+        }
+
         NetworkPlayer player = NetworkPlayer.LocalInstance;
         bool picking = player != null && player.UpgradePicksPending.Value > 0 && player.UpgradeOffer.Value.x >= 0;
         levelUpPanel.SetActive(picking);

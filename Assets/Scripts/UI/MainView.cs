@@ -89,6 +89,7 @@ public sealed class MainView : View
         _healBorderWidth = 0f;
         HandleInteractTargetChanged(null);
 
+        NetworkUIEvents.OnGameModeChanged += HandleGameModeChanged;
         NetworkUIEvents.OnLocalHealthChanged += HandleHealthUpdate;
         NetworkUIEvents.OnLocalDamageTaken += HandleDamageTaken;
         NetworkUIEvents.OnLocalHeal += HandleHeal;
@@ -96,6 +97,8 @@ public sealed class MainView : View
         NetworkUIEvents.OnLocalExperienceChanged += HandleExperienceChanged;
         NetworkUIEvents.OnLocalInteractTargetChanged += HandleInteractTargetChanged;
         NetworkUIEvents.OnLocalWeaponsChanged += HandleWeaponsChanged;
+
+        ApplyModeVisibility();
 
         // Events fired while hidden were missed; read the current counts.
         NetworkPlayer player = NetworkPlayer.LocalInstance;
@@ -116,6 +119,7 @@ public sealed class MainView : View
         _experienceFlash = null;
         SetExperienceUnderlayAlpha(0f);
 
+        NetworkUIEvents.OnGameModeChanged -= HandleGameModeChanged;
         NetworkUIEvents.OnLocalHealthChanged -= HandleHealthUpdate;
         NetworkUIEvents.OnLocalDamageTaken -= HandleDamageTaken;
         NetworkUIEvents.OnLocalHeal -= HandleHeal;
@@ -151,8 +155,34 @@ public sealed class MainView : View
             heldAmmoText.fontSize = _ammoFontSizes[heldAmmoText] * heldAmmoFontScale;
     }
 
+    private void HandleGameModeChanged(GameMode mode) => ApplyModeVisibility();
+
+    private void ApplyModeVisibility()
+    {
+        bool showProgression = MatchManager.Instance == null || MatchManager.Instance.ShowsProgressionHud;
+        bool showAmmo = MatchManager.Instance == null || MatchManager.Instance.ShowsAmmoHud;
+        if (experienceText != null)
+            experienceText.gameObject.SetActive(showProgression);
+        if (secondaryWeaponText != null)
+            secondaryWeaponText.gameObject.SetActive(showAmmo);
+        foreach (AmmoType type in System.Enum.GetValues(typeof(AmmoType)))
+        {
+            TMP_Text text = GetAmmoText(type);
+            if (text != null)
+                text.gameObject.SetActive(showAmmo);
+        }
+        if (!showAmmo && interactPromptText != null)
+            interactPromptText.gameObject.SetActive(false);
+    }
+
     private void HandleInteractTargetChanged(Component target)
     {
+        if (MatchManager.Instance != null && !MatchManager.Instance.ShowsAmmoHud)
+        {
+            interactPromptText.gameObject.SetActive(false);
+            return;
+        }
+
         string prompt = target != null ? InteractPrompt(target) : null;
 
         interactPromptText.gameObject.SetActive(prompt != null);

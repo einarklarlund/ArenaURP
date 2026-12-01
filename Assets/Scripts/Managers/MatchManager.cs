@@ -5,6 +5,7 @@ using FishNet.Component.Spawning;
 using FishNet.Object;
 using FishNet.Object.Synchronizing;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 public enum MatchState
 {
@@ -27,16 +28,57 @@ public sealed class MatchManager : NetworkBehaviour
     public static MatchManager Instance;
     /// <summary>Every player currently in the game, humans and bots. Written by the server.</summary>
     public readonly SyncList<NetworkPlayer> ActivePlayers = new();
+    /// <summary>Which prototype mode this match is running. Written by the server on start and synced to every client.</summary>
+    public readonly SyncVar<GameMode> Mode = new();
+
+    // ── Mode capabilities (single source of truth for directors, NetworkPlayer, and UI) ──
+    public bool UsesProceduralLevel => Mode.Value == GameMode.NuclearThrone;
+    public bool UsesUpgrades => Mode.Value == GameMode.NuclearThrone;
+    public bool UsesChests => Mode.Value == GameMode.NuclearThrone;
+    public bool UsesWorldPickups => Mode.Value == GameMode.NuclearThrone;
+    public bool UsesExperienceCapsules => Mode.Value == GameMode.NuclearThrone;
+    public bool UsesTowers => Mode.Value == GameMode.DevilDaggers;
+    public bool UsesCharacterSelect => Mode.Value == GameMode.NuclearThrone;
+    public bool ShowsProgressionHud => Mode.Value == GameMode.NuclearThrone;
+    public bool ShowsAmmoHud => Mode.Value == GameMode.NuclearThrone;
+    public float RespawnTime => Mode.Value switch
+    {
+        GameMode.DevilDaggers => devilDaggersRespawnTime,
+        _ => nuclearThroneRespawnTime,
+    };
+
     public MatchState State => matchState.Value;
     /// <summary>Seconds since the match started; 0 outside a match. Server only.</summary>
     public double ServerMatchTime => State == MatchState.During ? Now - (matchEndTime - matchDuration) : 0;
 
     // ── Settings ─────────────────────────────────────────────────────────
 
-    [Header("Pawns")]
-    [SerializeField] private Pawn humanPawnPrefab;
-    [SerializeField] private Pawn botPawnPrefab;
-    [SerializeField] private Transform[] spawnPoints;
+    [Header("Game Mode")]
+    [Tooltip("Mode used when HostOptionsManager isn't present (for example, direct Editor dev bootstrap).")]
+    [SerializeField] private GameMode defaultMode = GameMode.NuclearThrone;
+
+    [Header("Nuclear Throne")]
+    [FormerlySerializedAs("humanPawnPrefab")]
+    [SerializeField] private Pawn nuclearThronePawnPrefab;
+    [FormerlySerializedAs("botPawnPrefab")]
+    [SerializeField] private Pawn nuclearThroneBotPawnPrefab;
+    [FormerlySerializedAs("spawnPoints")]
+    [Tooltip("Fallback spawn points when no generated level is present.")]
+    [SerializeField] private Transform[] nuclearThroneSpawnPoints;
+    [Tooltip("Seconds before a player respawns (and auto-picks any remaining upgrades).")]
+    [SerializeField] private float nuclearThroneRespawnTime = 15f;
+
+    [Header("Devil Daggers")]
+    [Tooltip("Static open arena enabled on every peer while Mode is DevilDaggers.")]
+    [SerializeField] private GameObject devilDaggersArena;
+    [Tooltip("Pawn spawned for human players in Devil Daggers mode. Falls back to nuclearThronePawnPrefab if unset.")]
+    [SerializeField] private Pawn devilDaggersPawnPrefab;
+    [Tooltip("Pawn spawned for bots in Devil Daggers mode. Falls back to nuclearThroneBotPawnPrefab if unset.")]
+    [SerializeField] private Pawn devilDaggersBotPawnPrefab;
+    [Tooltip("Spawn points used in Devil Daggers mode. Falls back to nuclearThroneSpawnPoints if empty.")]
+    [SerializeField] private Transform[] devilDaggersSpawnPoints;
+    [Tooltip("Seconds before a player respawns in Devil Daggers mode.")]
+    [SerializeField] private float devilDaggersRespawnTime = 2f;
 
     [Header("Match")]
     [SerializeField] private int beginMatchCountdown = 3;
@@ -109,6 +151,10 @@ public sealed class MatchManager : NetworkBehaviour
     {
         base.OnStartServer();
 
+        Mode.Value = ResolveServerMode();
+        ApplyModeSceneState(Mode.Value);
+        NetworkUIEvents.OnGameModeChanged?.Invoke(Mode.Value);
+
         // Players that spawned before this manager did...
         foreach (NetworkObject nob in ServerManager.Objects.Spawned.Values)
         {
@@ -122,10 +168,23 @@ public sealed class MatchManager : NetworkBehaviour
             playerSpawner.OnSpawned += ServerOnPlayerObjectSpawned;
 
         if (LevelSync.Instance != null)
+        {
             LevelSync.Instance.OnServerLevelIssued += ServerOnLevelIssued;
+            if (UsesProceduralLevel)
+                LevelSync.Instance.ServerStartInitialLevel();
+        }
 
         if (skipToMatch)
             ServerStartMatch();
+    }
+
+    private GameMode ResolveServerMode() =>
+        HostOptionsManager.Instance != null ? HostOptionsManager.Instance.Options.Mode : defaultMode;
+
+    private void ApplyModeSceneState(GameMode mode)
+    {
+        if (devilDaggersArena != null)
+            devilDaggersArena.SetActive(mode == GameMode.DevilDaggers);
     }
 
     public override void OnStopServer()
@@ -202,11 +261,15 @@ public sealed class MatchManager : NetworkBehaviour
         leadPlayer.Value = null;
         matchEndTime = Now + matchDuration;
 
-        // Everyone picks their first upgrades, then spawns (see NetworkPlayer.ServerBeginRespawn).
+        // Nuclear Throne: everyone picks their first upgrades, then spawns (NetworkPlayer.ServerBeginRespawn).
+        // Devil Daggers: spawn straight into the arena with no upgrade picks.
         foreach (NetworkPlayer player in ActivePlayers)
         {
             player.ServerResetProgression();
-            player.ServerBeginRespawn();
+            if (UsesUpgrades)
+                player.ServerBeginRespawn();
+            else
+                ServerSpawn(player);
         }
     }
 
@@ -227,8 +290,8 @@ public sealed class MatchManager : NetworkBehaviour
         ServerSetMatchState(MatchState.PostgameCountdown);
         ServerBeginCountdown(endMatchCountdown);
 
-        // Every match gets a new level, generated during the postgame countdown.
-        if (LevelSync.Instance != null && LevelSync.Instance.GeneratesLevels)
+        // Modes using procedural levels generate a fresh one during the postgame countdown.
+        if (UsesProceduralLevel && LevelSync.Instance != null && LevelSync.Instance.GeneratesLevels)
             LevelSync.Instance.ServerNextLevel();
     }
 
@@ -286,11 +349,14 @@ public sealed class MatchManager : NetworkBehaviour
         player.IsReady.OnChange += ServerOnPlayerReadyChanged;
         player.OnDespawn += ServerOnPlayerLeft;
 
-        // Joining mid-match: pick, then drop in.
+        // Joining mid-match: drop straight in (Devil Daggers) or pick upgrades first (Nuclear Throne).
         if (matchState.Value == MatchState.During)
         {
             player.ServerResetProgression();
-            player.ServerBeginRespawn();
+            if (UsesUpgrades)
+                player.ServerBeginRespawn();
+            else
+                ServerSpawn(player);
         }
     }
 
@@ -346,7 +412,7 @@ public sealed class MatchManager : NetworkBehaviour
         // Everyone waits while the level is still being generated (a player can join, or skipToMatch start the
         // match, before LevelSync has made one), and a human until their client has built it.
         LevelSync level = LevelSync.Instance;
-        if (level != null && (level.LevelPending || (!player.IsBot && !level.IsReady(player.Owner))))
+        if (UsesProceduralLevel && level != null && (level.LevelPending || (!player.IsBot && !level.IsReady(player.Owner))))
         {
             waitingForLevel[player] = Now + LevelReadyRetry;
             return;
@@ -368,11 +434,15 @@ public sealed class MatchManager : NetworkBehaviour
 
         Pawn prefab;
         if (player.IsBot)
-            prefab = botPawnPrefab;
-        else if (player.CharacterPrefab.Value != null)
+            prefab = Mode.Value == GameMode.DevilDaggers && devilDaggersBotPawnPrefab != null
+                ? devilDaggersBotPawnPrefab
+                : nuclearThroneBotPawnPrefab;
+        else if (Mode.Value == GameMode.DevilDaggers && devilDaggersPawnPrefab != null)
+            prefab = devilDaggersPawnPrefab;
+        else if (UsesCharacterSelect && player.CharacterPrefab.Value != null)
             prefab = player.CharacterPrefab.Value;
         else
-            prefab = humanPawnPrefab;
+            prefab = nuclearThronePawnPrefab;
 
         Pawn pawn = Instantiate(prefab, position, rotation);
         Spawn(pawn, player.Owner);
@@ -394,24 +464,31 @@ public sealed class MatchManager : NetworkBehaviour
     [Server]
     private bool TryNextSpawnPoint(out Vector3 position, out Quaternion rotation)
     {
-        var generated = LevelSync.Instance != null ? LevelSync.Instance.Level?.SpawnPoints : null;
-        if (generated != null && generated.Count > 0)
+        if (UsesProceduralLevel)
         {
-            var point = generated[nextSpawnIndex % generated.Count];
-            nextSpawnIndex = (nextSpawnIndex + 1) % generated.Count;
-            position = point.Position + Vector3.up * SpawnLift;
-            rotation = Quaternion.Euler(0f, point.YawDegrees, 0f);
-            return true;
+            var generated = LevelSync.Instance != null ? LevelSync.Instance.Level?.SpawnPoints : null;
+            if (generated != null && generated.Count > 0)
+            {
+                var point = generated[nextSpawnIndex % generated.Count];
+                nextSpawnIndex = (nextSpawnIndex + 1) % generated.Count;
+                position = point.Position + Vector3.up * SpawnLift;
+                rotation = Quaternion.Euler(0f, point.YawDegrees, 0f);
+                return true;
+            }
         }
 
-        if (spawnPoints == null || spawnPoints.Length == 0)
+        Transform[] points = Mode.Value == GameMode.DevilDaggers && devilDaggersSpawnPoints != null && devilDaggersSpawnPoints.Length > 0
+            ? devilDaggersSpawnPoints
+            : nuclearThroneSpawnPoints;
+
+        if (points == null || points.Length == 0)
         {
             position = default;
             rotation = default;
             return false;
         }
-        Transform spawnPoint = spawnPoints[nextSpawnIndex % spawnPoints.Length];
-        nextSpawnIndex = (nextSpawnIndex + 1) % spawnPoints.Length;
+        Transform spawnPoint = points[nextSpawnIndex % points.Length];
+        nextSpawnIndex = (nextSpawnIndex + 1) % points.Length;
         position = spawnPoint.position;
         rotation = spawnPoint.rotation;
         return true;
@@ -530,11 +607,15 @@ public sealed class MatchManager : NetworkBehaviour
     {
         base.OnStartClient();
 
+        Mode.OnChange += ClientOnGameModeChanged;
         matchState.OnChange += ClientOnMatchStateChanged;
         countdownSeconds.OnChange += ClientOnCountdownChanged;
         leadPlayer.OnChange += ClientOnLeadPlayerChanged;
 
+        ApplyModeSceneState(Mode.Value);
+
         // Seed UI that is already listening (e.g. when joining mid-match).
+        NetworkUIEvents.OnGameModeChanged?.Invoke(Mode.Value);
         NetworkUIEvents.OnMatchStateChanged?.Invoke(matchState.Value);
         NetworkUIEvents.OnCountdownChanged?.Invoke(countdownSeconds.Value);
         NetworkUIEvents.OnLeadPlayerChanged?.Invoke(leadPlayer.Value);
@@ -544,9 +625,18 @@ public sealed class MatchManager : NetworkBehaviour
     {
         base.OnStopClient();
 
+        Mode.OnChange -= ClientOnGameModeChanged;
         matchState.OnChange -= ClientOnMatchStateChanged;
         countdownSeconds.OnChange -= ClientOnCountdownChanged;
         leadPlayer.OnChange -= ClientOnLeadPlayerChanged;
+    }
+
+    private void ClientOnGameModeChanged(GameMode prev, GameMode next, bool asServer)
+    {
+        if (asServer) return;
+
+        ApplyModeSceneState(next);
+        NetworkUIEvents.OnGameModeChanged?.Invoke(next);
     }
 
     private void ClientOnMatchStateChanged(MatchState prev, MatchState next, bool asServer)

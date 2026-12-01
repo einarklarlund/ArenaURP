@@ -123,7 +123,7 @@ public sealed class ExperienceCapsuleDirector : NetworkBehaviour
         if (!IsServerInitialized) return;
 
         MatchManager match = MatchManager.Instance;
-        if (match == null || match.State != MatchState.During)
+        if (match == null || !match.UsesExperienceCapsules || match.State != MatchState.During)
         {
             if (supplying)
             {

@@ -7,6 +7,7 @@ public static class NetworkUIEvents
     public static Action<string> OnCurrentRoomChanged;
 
     // High-level match events
+    public static Action<GameMode> OnGameModeChanged;
     public static Action<int> OnCountdownChanged;
     public static Action<MatchState> OnMatchStateChanged;
     public static Action<NetworkPlayer> OnLeadPlayerChanged;
@@ -32,6 +33,7 @@ public static class NetworkUIEvents
     {
         OnClientConnectionChanged = null;
         OnCurrentRoomChanged = null;
+        OnGameModeChanged = null;
         OnCountdownChanged = null;
         OnMatchStateChanged = null;
         OnLeadPlayerChanged = null;

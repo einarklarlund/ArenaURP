@@ -56,8 +56,6 @@ public sealed class NetworkPlayer : NetworkBehaviour
     [SerializeField] private UpgradeCatalogue upgradeCatalogue;
     [Tooltip("Picks before every spawn, on top of one per level.")]
     [SerializeField] private int baseRespawnPicks = 2;
-    [Tooltip("Seconds a dead player has to pick before the rest are picked for them.")]
-    [SerializeField] private float respawnPickTimeout = 15f;
 
     // Experience is client-authoritative like ammo: only the owner counts it, and reports it to the server.
     private int _experience;
@@ -65,7 +63,7 @@ public sealed class NetworkPlayer : NetworkBehaviour
     // Raised by AmmoCapacityUpgrade; back to 1 when the upgrades are cleared.
     private float _ammoCapacityMultiplier = 1f;
 
-    // Server only: the pawn whose death this player listens for, and whether it is dead and picking.
+    // Server only: the pawn whose death this player listens for, and whether it is waiting to spawn.
     private Pawn _watchedPawn;
     private bool _waitingToSpawn;
 
@@ -345,33 +343,38 @@ public sealed class NetworkPlayer : NetworkBehaviour
             upgradeCatalogue[id].ApplyTo(chest);
     }
 
-    /// <summary>The player is dead (or about to spawn for the first time): it rebuilds its upgrades before spawning.</summary>
+    /// <summary>The player is dead (or about to spawn): starts the respawn timer and, when upgrades are enabled, offers picks.</summary>
     [Server]
     public void ServerBeginRespawn()
     {
         Upgrades.Clear();
         UpgradePicksPending.Value = 0;
+        UpgradeOffer.Value = NoOffer;
         _waitingToSpawn = true;
-        RespawnTimeEnd.Value = TimeManager.TicksToTime() + respawnPickTimeout;
+
+        float respawnTime = MatchManager.Instance != null ? MatchManager.Instance.RespawnTime : 0f;
+        RespawnTimeEnd.Value = TimeManager.TicksToTime() + respawnTime;
+
+        if (MatchManager.Instance != null && !MatchManager.Instance.UsesUpgrades)
+            return;
+
         ServerAddPicks(baseRespawnPicks + Levels.ForExperience(ReportedExperience.Value));
 
         if (IsBot)
             ServerAutoPickRemaining();
     }
 
-    /// <summary>Takes a random side of every offer still open.</summary>
+    /// <summary>Takes a random side of every offer still open, then spawns if still waiting.</summary>
     [Server]
     public void ServerAutoPickRemaining()
     {
         while (UpgradePicksPending.Value > 0 && UpgradeOffer.Value != NoOffer)
             ServerPick(UnityEngine.Random.Range(0, 2));
 
-        // Nothing left to offer: the rest of the picks are forfeit.
+        // Nothing left to offer (or no picks required): forfeit any unfillable picks and spawn.
         if (UpgradePicksPending.Value > 0)
-        {
             UpgradePicksPending.Value = 0;
-            ServerFinishPicks();
-        }
+        ServerFinishRespawn();
     }
 
     /// <summary>A new match: no experience, no upgrades, nothing pending.</summary>
@@ -412,7 +415,7 @@ public sealed class NetworkPlayer : NetworkBehaviour
         else
         {
             UpgradeOffer.Value = NoOffer;
-            ServerFinishPicks();
+            ServerFinishRespawn();
         }
     }
 
@@ -427,18 +430,18 @@ public sealed class NetworkPlayer : NetworkBehaviour
     }
 
     [Server]
-    private void ServerFinishPicks()
+    private void ServerFinishRespawn()
     {
         if (!_waitingToSpawn) return;
 
         _waitingToSpawn = false;
         RespawnTimeEnd.Value = -1;
-        MatchManager.Instance.ServerSpawn(this);
+        MatchManager.Instance?.ServerSpawn(this);
     }
 
     private void Update()
     {
-        // The pick timeout: whatever is left is picked at random.
+        // Respawn timer expired: auto-pick any remaining offers and spawn.
         if (IsServerInitialized && _waitingToSpawn && TimeManager.TicksToTime() >= RespawnTimeEnd.Value)
             ServerAutoPickRemaining();
     }
@@ -506,7 +509,7 @@ public sealed class NetworkPlayer : NetworkBehaviour
         // A host keeps one copy of the value: it reacts to the server-side callback, remote clients to theirs.
         if (asServer != IsServerStarted) return;
 
-        if (prev > 0 && next <= 0)
+        if (prev > 0 && next <= 0 && (MatchManager.Instance == null || MatchManager.Instance.UsesUpgrades))
             LoseExperience();
     }
 
@@ -526,10 +529,14 @@ public sealed class NetworkPlayer : NetworkBehaviour
     /// </summary>
     private void ServerOnPawnDied(DamageInfo damageInfo)
     {
-        int experience = ReportedExperience.Value;
-        ReportedExperience.Value = Mathf.Max(0, experience - Levels.DeathDrop(experience));
+        MatchManager match = MatchManager.Instance;
+        if (match == null || match.UsesUpgrades)
+        {
+            int experience = ReportedExperience.Value;
+            ReportedExperience.Value = Mathf.Max(0, experience - Levels.DeathDrop(experience));
+        }
 
-        if (MatchManager.Instance != null && MatchManager.Instance.State == MatchState.During)
+        if (match != null && match.State == MatchState.During)
             ServerBeginRespawn();
     }
 

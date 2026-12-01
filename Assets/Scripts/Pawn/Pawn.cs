@@ -137,6 +137,8 @@ public class Pawn : NetworkBehaviour
     // --------------------- EXPERIENCE DROP (stream D: progression) ---------------------
 
     [Header("Experience drop")]
+    [Tooltip("When false, this pawn drops no experience on death (configured per pawn prefab).")]
+    [SerializeField] private bool dropExperienceOnDeath = true;
     [Tooltip("Instantiated locally on every client when this pawn dies, not spawned over the network.")]
     [SerializeField] private Pickup experiencePickup;
     [SerializeField] private float experienceLaunchSpeed = 15f;
@@ -158,7 +160,7 @@ public class Pawn : NetworkBehaviour
     /// </summary>
     private void InstantiateExperience(int amount)
     {
-        if (experiencePickup == null) return;
+        if (!dropExperienceOnDeath || experiencePickup == null) return;
 
         for (int i = 0; i < amount; i++)
         {

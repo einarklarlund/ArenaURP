@@ -59,9 +59,9 @@ public sealed class LevelSync : NetworkBehaviour
     public bool Loading => _serverLoading || _clientLoading;
     public LevelLoadStatus LoadStatus { get; private set; }
 
-    public bool GeneratesLevels => generateLevels;
+    public bool GeneratesLevels => generateLevels && (MatchManager.Instance == null || MatchManager.Instance.UsesProceduralLevel);
     /// <summary>Server: levels are generated here but none is built yet, so there is nowhere to spawn.</summary>
-    public bool LevelPending => generateLevels && Level == null;
+    public bool LevelPending => GeneratesLevels && Level == null;
 
     private GameObject _root;
     private bool _serverLoading;
@@ -70,6 +70,8 @@ public sealed class LevelSync : NetworkBehaviour
     private Coroutine _clientRoutine;
 
     // Server only.
+    private bool _initialLevelRequested;
+    private bool _initialLevelStarted;
     private int _match;
     private LevelGenSettings _settings;
     private int _preset;
@@ -101,7 +103,30 @@ public sealed class LevelSync : NetworkBehaviour
     public override void OnStartServer()
     {
         base.OnStartServer();
-        if (!generateLevels) return;
+
+        // When MatchManager is present, it decides the GameMode and calls ServerStartInitialLevel for Nuclear Throne.
+        // Standalone scenes without a MatchManager (e.g. LevelGenSandbox) start generating immediately.
+        bool ownedByMatchManager = MatchManager.Instance != null || FindAnyObjectByType<MatchManager>() != null;
+        if ((_initialLevelRequested || !ownedByMatchManager) && GeneratesLevels)
+            ServerBeginInitialGeneration();
+    }
+
+    /// <summary>
+    /// Called by <see cref="MatchManager"/> once it has resolved the server's <see cref="GameMode"/>.
+    /// Safe to call before or after <see cref="OnStartServer"/>.
+    /// </summary>
+    public void ServerStartInitialLevel()
+    {
+        _initialLevelRequested = true;
+        if (IsServerInitialized && GeneratesLevels)
+            ServerBeginInitialGeneration();
+    }
+
+    [Server]
+    private void ServerBeginInitialGeneration()
+    {
+        if (_initialLevelStarted || !GeneratesLevels) return;
+        _initialLevelStarted = true;
 
         var options = HostOptionsManager.Instance != null ? HostOptionsManager.Instance.Options : new HostOptionsData();
         _preset = options.LevelPreset;
@@ -123,6 +148,8 @@ public sealed class LevelSync : NetworkBehaviour
     public override void OnStopServer()
     {
         base.OnStopServer();
+        _initialLevelRequested = false;
+        _initialLevelStarted = false;
         _ready.Clear();
         if (_serverRoutine != null) StopCoroutine(_serverRoutine);
         _serverRoutine = null;

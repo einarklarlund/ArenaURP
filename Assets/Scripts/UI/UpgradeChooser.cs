@@ -24,6 +24,13 @@ public sealed class UpgradeChooser : MonoBehaviour
         }
 
         int picks = player.UpgradePicksPending.Value;
+        bool usesUpgrades = MatchManager.Instance == null || MatchManager.Instance.UsesUpgrades;
+        if (!usesUpgrades || picks <= 0)
+        {
+            timerText.text = $"RESPAWNING IN {Mathf.CeilToInt((float)remaining)}s";
+            return;
+        }
+
         string upgrades = picks == 1 ? "UPGRADE" : "UPGRADES";
         timerText.text = $"PICK {picks} {upgrades}  ·  AUTO IN {remaining:F0}s";
     }

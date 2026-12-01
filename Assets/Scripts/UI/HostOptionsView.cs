@@ -13,6 +13,11 @@ using Arena.LevelGen;
 /// </summary>
 public sealed class HostOptionsView : View
 {
+    [Header("Game Mode")]
+    [SerializeField] private TMP_Dropdown modeDropdown;
+    [Tooltip("Container for Nuclear Throne level-generation controls. Hidden in Devil Daggers mode.")]
+    [SerializeField] private GameObject levelOptionsSection;
+
     [Header("Bot Settings")]
     [SerializeField] private Slider botCountSlider;
     [SerializeField] private TMP_InputField botCountInputField;
@@ -36,6 +41,7 @@ public sealed class HostOptionsView : View
         var current = HostOptionsManager.Instance.Options;
         UpdateUI(current);
 
+        ShowMode(current);
         botCountSlider.onValueChanged.AddListener(OnBotCountSliderChanged);
         botCountInputField.onEndEdit.AddListener(OnBotCountInputChanged);
         ShowLevel(current);
@@ -48,6 +54,7 @@ public sealed class HostOptionsView : View
 
     public override void Hide()
     {
+        HideMode();
         botCountSlider.onValueChanged.RemoveListener(OnBotCountSliderChanged);
         botCountInputField.onEndEdit.RemoveListener(OnBotCountInputChanged);
         HideLevel();
@@ -56,6 +63,44 @@ public sealed class HostOptionsView : View
         backButton.onClick.RemoveListener(OnBackClicked);
 
         base.Hide();
+    }
+
+    // ── Game Mode ────────────────────────────────────────────────────────
+
+    private void ShowMode(HostOptionsData data)
+    {
+        if (modeDropdown != null)
+        {
+            modeDropdown.ClearOptions();
+            modeDropdown.AddOptions(new List<TMP_Dropdown.OptionData>
+            {
+                new("Nuclear Throne Arena"),
+                new("Devil Daggers Arena"),
+            });
+            modeDropdown.SetValueWithoutNotify((int)data.Mode);
+            modeDropdown.onValueChanged.AddListener(OnModeChanged);
+        }
+
+        RefreshModeVisibility(data.Mode);
+    }
+
+    private void HideMode()
+    {
+        if (modeDropdown != null)
+            modeDropdown.onValueChanged.RemoveListener(OnModeChanged);
+    }
+
+    private void OnModeChanged(int index)
+    {
+        GameMode mode = Enum.IsDefined(typeof(GameMode), (byte)index) ? (GameMode)index : GameMode.NuclearThrone;
+        HostOptionsManager.Instance.UpdateOptions(o => o.Mode = mode);
+        RefreshModeVisibility(mode);
+    }
+
+    private void RefreshModeVisibility(GameMode mode)
+    {
+        if (levelOptionsSection != null)
+            levelOptionsSection.SetActive(mode == GameMode.NuclearThrone);
     }
 
     private void OnStartClicked()

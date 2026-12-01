@@ -32,6 +32,8 @@ public sealed class LobbyView : View
 
         if (MatchManager.Instance != null)
             MatchManager.Instance.ActivePlayers.OnChange += HandleActivePlayersChanged;
+        NetworkUIEvents.OnGameModeChanged += HandleGameModeChanged;
+        RefreshModeControls();
 
         // Build initial list from players already present
         if (MatchManager.Instance != null)
@@ -51,6 +53,7 @@ public sealed class LobbyView : View
 
         if (MatchManager.Instance != null)
             MatchManager.Instance.ActivePlayers.OnChange -= HandleActivePlayersChanged;
+        NetworkUIEvents.OnGameModeChanged -= HandleGameModeChanged;
 
         ClearAllEntries();
 
@@ -124,6 +127,15 @@ public sealed class LobbyView : View
     private void OnToggleClicked(bool val)
     {
         NetworkPlayer.LocalInstance.ServerSetIsReady(val);
+    }
+
+    private void HandleGameModeChanged(GameMode mode) => RefreshModeControls();
+
+    private void RefreshModeControls()
+    {
+        if (characterSelectButton == null) return;
+        bool show = MatchManager.Instance == null || MatchManager.Instance.UsesCharacterSelect;
+        characterSelectButton.gameObject.SetActive(show);
     }
 
     private void OnCharacterSelectClicked()

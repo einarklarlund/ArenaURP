@@ -90,7 +90,7 @@ public sealed class PickupDirector : NetworkBehaviour
 
         MatchManager match = MatchManager.Instance;
         RoomGraph rooms = LevelSync.Instance != null ? LevelSync.Instance.Rooms : null;
-        if (match == null || match.State != MatchState.During || rooms == null)
+        if (match == null || !match.UsesWorldPickups || match.State != MatchState.During || rooms == null)
         {
             if (supplying)
                 ServerEnd();
