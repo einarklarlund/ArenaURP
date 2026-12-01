@@ -216,7 +216,7 @@ public class Pickup : NetworkBehaviour
 
     private void ServerTickDevilDaggersMagnet()
     {
-        // we might want to predict this movement client-side
+        // we might want to predict this movement client-side, especially since we want pickup pulling to feel instant
         if (_rb.isKinematic)
             _rb.isKinematic = false;
         if (_rb.useGravity)

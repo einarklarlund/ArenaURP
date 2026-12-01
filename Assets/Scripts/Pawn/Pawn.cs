@@ -628,7 +628,11 @@ public class Pawn : NetworkBehaviour
 
         Weapon held = PrimaryWeapon;
         if (held != null)
-            held.TickTrigger(this, firing, canAttack && attack.WasPressedThisFrame());
+            held.TickTrigger(
+                this,
+                firing,
+                canAttack && attack.WasPressedThisFrame(),
+                canAttack && attack.WasReleasedThisFrame());
     }
 
     private void SetIsFiring(bool firing)

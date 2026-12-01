@@ -110,6 +110,36 @@ public class Weapon : NetworkBehaviour
     [Min(0)]
     public float burstInterval = 0.067f; // 2 frames at Nuclear Throne's 30 fps
 
+    [Header("Devil Daggers Alt Fire")]
+
+    [Tooltip("When enabled, tapping the fire button triggers a shotgun blast on release (in addition to automatic fire while held).")]
+    public bool enableDevilDaggersAltFire;
+
+    [Tooltip("Max seconds between mouse-down and mouse-up to trigger the shotgun alt-fire on release.")]
+    [Min(0)]
+    public float altFireTapWindow = 0.15f;
+
+    [Tooltip("Waiting period after a shotgun blast before either auto-fire or another shotgun blast can fire.")]
+    [Min(0)]
+    public float altFireCooldown = 0.85f;
+
+    [Tooltip("Number of projectiles fired in one shotgun alt-fire blast.")]
+    [Min(1)]
+    public int altFireProjectilesPerShot = 10;
+
+    [Tooltip("Random spread: full cone width in degrees for the shotgun alt-fire.")]
+    public float altFireSpreadAngle = 12f;
+
+    [Tooltip("Fixed spread: total horizontal arc in degrees for the shotgun alt-fire. 0 = all on the aim line.")]
+    public float altFireFixedSpreadAngle = 0f;
+
+    [Tooltip("Constant-magnitude impulse pushing active DevilDaggers pickups away from the shooter on shotgun alt-fire.")]
+    [Min(0)]
+    public float altFirePickupRepelForce = 10f;
+
+    [Tooltip("Optional projectile prefab for the shotgun alt-fire. Falls back to Projectile Prefab when unset.")]
+    public Projectile altFireProjectilePrefab;
+
     [Header("Projectile Spawning")]
 
     [Tooltip("Transform that keeps track of where projectiles are spawned.")]
@@ -147,6 +177,8 @@ public class Weapon : NetworkBehaviour
     private float _nextPullAt; // earliest Time.time the trigger can be pulled again
     private int _burstShotsLeft;
     private float _nextBurstShotAt;
+    private bool _altFireTapArmed; // mouse-down happened while ready; releasing within altFireTapWindow fires the shotgun
+    private float _altFirePressTime;
     private int _currentAmmo; // ammo counts are client-authoritative for now
     private bool _isReloading;
     private NetworkPlayer _reloadingPlayer; // pays for the reload in progress
@@ -175,7 +207,7 @@ public class Weapon : NetworkBehaviour
     /// <summary>
     /// Called by the pawn every frame with the state of this weapon's fire button.
     /// </summary>
-    public void TickTrigger(Pawn pawnOwner, bool held, bool pressedThisFrame)
+    public void TickTrigger(Pawn pawnOwner, bool held, bool pressedThisFrame, bool releasedThisFrame = false)
     {
         if (!IsOwner)
             return;
@@ -185,6 +217,31 @@ public class Weapon : NetworkBehaviour
         {
             AdvanceBurst(pawnOwner);
             return;
+        }
+
+        if (enableDevilDaggersAltFire)
+        {
+            // Only arm a tap when the press begins while the weapon is ready (not during recovery lockout).
+            if (pressedThisFrame && Time.time >= _nextPullAt)
+            {
+                _altFireTapArmed = true;
+                _altFirePressTime = Time.time;
+            }
+
+            if (releasedThisFrame)
+            {
+                bool triggerAltFire = _altFireTapArmed && (Time.time - _altFirePressTime <= altFireTapWindow);
+                _altFireTapArmed = false;
+                if (triggerAltFire)
+                {
+                    FireDevilDaggersAltFire(pawnOwner);
+                    return;
+                }
+            }
+            else if (!held || (_altFireTapArmed && Time.time - _altFirePressTime > altFireTapWindow))
+            {
+                _altFireTapArmed = false;
+            }
         }
 
         bool isAutomatic = fireMode is FireMode.Automatic or FireMode.BurstAutomatic;
@@ -329,6 +386,7 @@ public class Weapon : NetworkBehaviour
         if (stowed)
         {
             _burstShotsLeft = 0;
+            _altFireTapArmed = false;
             if (_isReloading)
             {
                 // Nothing was paid yet; a late RefillAmmo event finds no player and leaves the clip empty.
@@ -422,6 +480,7 @@ public class Weapon : NetworkBehaviour
     {
         _nextPullAt = 0;
         _burstShotsLeft = 0;
+        _altFireTapArmed = false;
         _currentAmmo = clipSize;
         _isReloading = false;
         _reloadingPlayer = null;
@@ -605,10 +664,51 @@ public class Weapon : NetworkBehaviour
 
     private void Fire(Pawn pawnOwner, PreciseTick tick)
     {
-        for (int i = 0; i < projectilesPerShot; i++)
+        FireVolley(pawnOwner, tick, projectilePrefab, projectilesPerShot, spreadAngle, fixedSpreadAngle);
+    }
+
+    private void FireDevilDaggersAltFire(Pawn pawnOwner)
+    {
+        if (HasClip && _currentAmmo < ammoPerShot)
         {
-            LaunchProjectile(pawnOwner, tick, i);
+            TryReload(pawnOwner, TimeManager.GetPreciseTick(TickType.Tick));
+            return;
         }
+
+        if (!TrySpendAmmo(pawnOwner))
+            return;
+
+        _nextPullAt = Time.time + altFireCooldown / FireRate;
+
+        Projectile prefab = altFireProjectilePrefab != null ? altFireProjectilePrefab : projectilePrefab;
+        FireVolley(
+            pawnOwner,
+            TimeManager.GetPreciseTick(TickType.Tick),
+            prefab,
+            altFireProjectilesPerShot,
+            altFireSpreadAngle,
+            altFireFixedSpreadAngle);
+
+        if (altFirePickupRepelForce > 0f && IsSpawned)
+            ServerNotifyAltFire(pawnOwner.Center);
+    }
+
+    [ServerRpc]
+    private void ServerNotifyAltFire(Vector3 origin)
+    {
+        Pickup.ServerRepelAllFrom(origin, altFirePickupRepelForce);
+    }
+
+    private void FireVolley(
+        Pawn pawnOwner,
+        PreciseTick tick,
+        Projectile prefab,
+        int count,
+        float randomSpread,
+        float fixedSpread)
+    {
+        for (int i = 0; i < count; i++)
+            LaunchProjectile(pawnOwner, tick, prefab, i, count, randomSpread, fixedSpread);
 
         PlayVfx();
     }
@@ -628,13 +728,20 @@ public class Weapon : NetworkBehaviour
         return player != null && player.TryConsumeAmmo(ammoType, ammoPerShot);
     }
 
-    private void LaunchProjectile(Pawn pawnOwner, PreciseTick tick, int projectileIndex)
+    private void LaunchProjectile(
+        Pawn pawnOwner,
+        PreciseTick tick,
+        Projectile prefab,
+        int projectileIndex,
+        int count,
+        float randomSpread,
+        float fixedSpread)
     {
-        var fireRot = CalculateSpread(projectileIndex);
+        var fireRot = CalculateSpread(projectileIndex, count, randomSpread, fixedSpread);
         var firePos = muzzlePoint.position;
 
         NetworkObject nob = InstanceFinder.NetworkManager.GetPooledInstantiated(
-            projectilePrefab, firePos, fireRot, asServer: false);
+            prefab, firePos, fireRot, asServer: false);
         
         if (nob.TryGetComponent<Projectile>(out var p))
         {
@@ -650,15 +757,15 @@ public class Weapon : NetworkBehaviour
         InstanceFinder.NetworkManager.ServerManager.Spawn(nob, Owner);
     }
 
-    private Quaternion CalculateSpread(int projectileIndex)
+    private Quaternion CalculateSpread(int projectileIndex, int count, float randomSpread, float fixedSpread)
     {
         // Fixed spread: fan the shot's projectiles evenly across the arc, edge to edge
         float fixedYaw = 0f;
-        if (projectilesPerShot > 1)
-            fixedYaw = fixedSpreadAngle * ((float)projectileIndex / (projectilesPerShot - 1) - 0.5f);
+        if (count > 1)
+            fixedYaw = fixedSpread * ((float)projectileIndex / (count - 1) - 0.5f);
 
         // Random spread within a cone
-        float spread = spreadAngle * spreadMultiplier;
+        float spread = randomSpread * spreadMultiplier;
         float randomYaw = Random.Range(-spread / 2, spread / 2);
         float randomPitch = Random.Range(-spread / 6, spread / 6);
         return muzzlePoint.rotation * Quaternion.Euler(randomPitch, fixedYaw + randomYaw, 0);
@@ -676,15 +783,19 @@ public class Weapon : NetworkBehaviour
 
     private void PlayVfx()
     {
-        Instantiate(smokeEffects, muzzlePoint.position, muzzlePoint.rotation);
+        if (smokeEffects != null)
+            Instantiate(smokeEffects, muzzlePoint.position, muzzlePoint.rotation);
         // Hand-made fire clips win over the procedural kick. The kick also sizes the muzzle flash, so it goes first.
         if (animator != null)
             animator.SetTrigger(FiredHash);
         else if (kick != null)
             kick.Play();
-        if(muzzleFlash.isPlaying)
-            muzzleFlash.Stop();
-        muzzleFlash.Play();
+        if (muzzleFlash != null)
+        {
+            if (muzzleFlash.isPlaying)
+                muzzleFlash.Stop();
+            muzzleFlash.Play();
+        }
     }
 
     private void PlayRagdollVfx(Vector3 spawnPoint, Vector3 launchVelocity)
