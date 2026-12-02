@@ -50,6 +50,7 @@ public class PickupEditor : Editor
             "magnetMaxSpeed" => Pickup.Kind.DevilDaggers,
             "magnetDamping" => Pickup.Kind.DevilDaggers,
             "fireRateMultiplier" => Pickup.Kind.DevilDaggers,
+            "spreadMultiplier" => Pickup.Kind.DevilDaggers,
             "fireRateDuration" => Pickup.Kind.DevilDaggers,
             _ => null,
         };

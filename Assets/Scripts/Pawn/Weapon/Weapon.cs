@@ -52,8 +52,23 @@ public class Weapon : NetworkBehaviour
         BurstAutomatic,
     }
 
+    private enum MaterialFireState : byte
+    {
+        Idle,
+        Pressed,
+        Held,
+    }
+
     private static readonly int ReloadedHash = Animator.StringToHash("Reloaded");
     private static readonly int FiredHash = Animator.StringToHash("Fired");
+    private static readonly int IsChargingHash = Animator.StringToHash("IsCharging");
+    private static readonly int IsPrimaryFiringHash = Animator.StringToHash("IsPrimaryFiring");
+    private static readonly int AltFiredHash = Animator.StringToHash("AltFired");
+    private static readonly int BlendWeightsId = Shader.PropertyToID("_BlendWeights");
+
+    private static readonly Vector4 DarkestWeights = new(1f, 0f, 0f, 0f);
+    private static readonly Vector4 BrightestWeights = new(0f, 1f, 0f, 0f);
+    private static readonly Vector4 BrighterWeights = new(0f, 0f, 1f, 0f);
 
     [Header("Weapon Stats")]
 
@@ -112,7 +127,7 @@ public class Weapon : NetworkBehaviour
 
     [Header("Devil Daggers Alt Fire")]
 
-    [Tooltip("When enabled, tapping the fire button triggers a shotgun blast on release (in addition to automatic fire while held).")]
+    [Tooltip("When enabled, tapping the fire button triggers a shotgun blast on release; primary fire waits until the tap window elapses.")]
     public bool enableDevilDaggersAltFire;
 
     [Tooltip("Max seconds between mouse-down and mouse-up to trigger the shotgun alt-fire on release.")]
@@ -129,6 +144,14 @@ public class Weapon : NetworkBehaviour
 
     [Tooltip("Random spread: full cone width in degrees for the shotgun alt-fire.")]
     public float altFireSpreadAngle = 12f;
+
+    [Tooltip("Smaller inner spread cone width in degrees that most alt-fire projectiles fall within. 0 = disabled. Scaled by spread multipliers.")]
+    [Min(0)]
+    public float altFireInnerSpreadAngle = 0f;
+
+    [Tooltip("Fraction of alt-fire projectiles constrained to Alt Fire Inner Spread Angle.")]
+    [Range(0f, 1f)]
+    public float altFireInnerSpreadFraction = 0.7f;
 
     [Tooltip("Fixed spread: total horizontal arc in degrees for the shotgun alt-fire. 0 = all on the aim line.")]
     public float altFireFixedSpreadAngle = 0f;
@@ -163,6 +186,29 @@ public class Weapon : NetworkBehaviour
     public float ragdollLaunchSpeed = 14f;
     public float ragdollRotationalLaunchSpeed = 20f;
 
+    [Header("Devil Daggers Material Effects")]
+    [Tooltip("When enabled, blends the weapon's _BlendWeights shader property across darkest, brightest, and brighter maps in response to firing.")]
+    public bool enableDevilDaggersMaterialEffects;
+
+    [Tooltip("Seconds to blend to the brightest texture when fire is pressed.")]
+    [Min(0)]
+    public float pressBlendDuration = 1f / 15f;
+
+    [Tooltip("Seconds to blend to the brighter texture after holding fire for Alt Fire Tap Window.")]
+    [Min(0)]
+    public float holdBlendDuration = 0.2f;
+
+    [Tooltip("Seconds to blend back to the darkest texture when fire is released.")]
+    [Min(0)]
+    public float releaseBlendDuration = 0.2f;
+
+    [Tooltip("Seconds to blend up to the flash texture on shots (Brighter on primary fire, Brightest on alt-fire) before blending back to darkest. 0 = immediate.")]
+    [Min(0)]
+    public float shotFlashBlendDuration = 1f / 30f;
+
+    [Tooltip("Optional renderer whose material receives _BlendWeights via MaterialPropertyBlock. When unset, applies to all renderers on the weapon.")]
+    public Renderer materialEffectRenderer;
+
     [Header("World")]
     [Tooltip("Simulates while the weapon is free. Not networked: every peer simulates its own copy.")]
     [SerializeField] private Rigidbody body;
@@ -177,19 +223,34 @@ public class Weapon : NetworkBehaviour
     private float _nextPullAt; // earliest Time.time the trigger can be pulled again
     private int _burstShotsLeft;
     private float _nextBurstShotAt;
-    private bool _altFireTapArmed; // mouse-down happened while ready; releasing within altFireTapWindow fires the shotgun
+    private bool _altFireTapArmed; // tap window is active; releasing within altFireTapWindow fires the shotgun
+    private bool _altFireConsumedThisHold; // tap window already elapsed during this hold; don't re-arm until released
     private float _altFirePressTime;
     private int _currentAmmo; // ammo counts are client-authoritative for now
     private bool _isReloading;
     private NetworkPlayer _reloadingPlayer; // pays for the reload in progress
     private bool _isStowed; // held, but in the slot that isn't in hand
     private bool _animatorNeedsReset; // a reload was cut off by stowing; its clip may still be mid-play
-    private float _hasteUntil; // Time.time until which the weapon fires at _hasteMultiplier
+    private float _hasteUntil; // Time.time until which the weapon fires at _hasteMultiplier / _hasteSpreadMultiplier
     private float _hasteMultiplier = 1f;
+    private float _hasteSpreadMultiplier = 1f;
     private Pawn _upgradedBy; // the holder whose player's upgrades this weapon carries
     private bool _wasHeld; // server only: a weapon pays out its pickup ammo on its first hold only
     private Renderer[] _renderers;
     private bool[] _rendererDefaults; // which renderers the prefab has enabled
+    private MaterialPropertyBlock _materialBlock;
+    private MaterialFireState _materialState;
+    private float _materialPressTime;
+    private Vector4 _materialStartWeights = DarkestWeights;
+    private Vector4 _materialCurrentWeights = DarkestWeights;
+    private Vector4 _materialTargetWeights = DarkestWeights;
+    private float _materialBlendDuration;
+    private float _materialBlendElapsed;
+    private bool _isMaterialBlending;
+    private bool _materialBlendToDarkestAfter;
+    private bool _primaryShotFlashNext = true;
+    private float _remoteNextPrimaryFlashAt;
+    private bool _remoteWasFiring;
 
     /// <summary>The pawn this weapon is parented to on this peer. Null while free or while its holder hasn't spawned here yet.</summary>
     public Pawn Holder { get; private set; }
@@ -200,234 +261,10 @@ public class Weapon : NetworkBehaviour
     private bool HasClip => clipSize > 0;
     private bool IsBursting => _burstShotsLeft > 0;
     private float FireRate => Time.time < _hasteUntil ? _hasteMultiplier : 1f;
+    private float SpreadBoost => Time.time < _hasteUntil ? _hasteSpreadMultiplier : 1f;
     private int ShotsPerPull => fireMode is FireMode.Burst or FireMode.BurstAutomatic ? burstCount : 1;
 
-    // -------------------- API - INPUT --------------------
-
-    /// <summary>
-    /// Called by the pawn every frame with the state of this weapon's fire button.
-    /// </summary>
-    public void TickTrigger(Pawn pawnOwner, bool held, bool pressedThisFrame, bool releasedThisFrame = false)
-    {
-        if (!IsOwner)
-            return;
-
-        // A burst keeps going after the button is released, and nothing else happens until it ends.
-        if (IsBursting)
-        {
-            AdvanceBurst(pawnOwner);
-            return;
-        }
-
-        if (enableDevilDaggersAltFire)
-        {
-            // Only arm a tap when the press begins while the weapon is ready (not during recovery lockout).
-            if (pressedThisFrame && Time.time >= _nextPullAt)
-            {
-                _altFireTapArmed = true;
-                _altFirePressTime = Time.time;
-            }
-
-            if (releasedThisFrame)
-            {
-                bool triggerAltFire = _altFireTapArmed && (Time.time - _altFirePressTime <= altFireTapWindow);
-                _altFireTapArmed = false;
-                if (triggerAltFire)
-                {
-                    FireDevilDaggersAltFire(pawnOwner);
-                    return;
-                }
-            }
-            else if (!held || (_altFireTapArmed && Time.time - _altFirePressTime > altFireTapWindow))
-            {
-                _altFireTapArmed = false;
-            }
-        }
-
-        bool isAutomatic = fireMode is FireMode.Automatic or FireMode.BurstAutomatic;
-        bool wantsPull = isAutomatic ? held : pressedThisFrame;
-        if (!wantsPull)
-            return;
-
-        TryPullTrigger(pawnOwner);
-    }
-
-    public void TryReload(Pawn pawnOwner, PreciseTick tick)
-    {
-        if (!IsOwner)
-            return;
-
-        if (!HasClip)
-            return;
-
-        if (_currentAmmo == clipSize)
-            return;
-
-        if (_isReloading)
-            return;
-
-        if (IsBursting)
-            return;
-
-        // A reload needs a full clip's worth of the player's ammo.
-        NetworkPlayer player = pawnOwner.ControllingPlayer.Value;
-        if (player == null || player.GetAmmo(ammoType) < clipSize)
-            return;
-
-        _currentAmmo = 0;
-        _isReloading = true;
-        _reloadingPlayer = player;
-
-        PlayReloadAnimation();
-    }
-
-    /// <summary>Fires at <see cref="hasteFireRate"/> for the next <paramref name="duration"/> seconds.</summary>
-    public void ApplyHaste(float duration)
-    {
-        ApplyFireRateBoost(hasteFireRate, duration);
-    }
-
-    /// <summary>Temporarily multiplies fire rate by <paramref name="multiplier"/> for <paramref name="duration"/> seconds.</summary>
-    public void ApplyFireRateBoost(float multiplier, float duration)
-    {
-        _hasteMultiplier = Mathf.Max(1f, multiplier);
-        _hasteUntil = Time.time + duration;
-    }
-
-    /// <summary>Server: delivers a temporary fire-rate boost to this weapon's owning peer.</summary>
-    [Server]
-    public void ServerApplyFireRateBoost(float multiplier, float duration)
-    {
-        if (Owner.IsValid)
-            TargetApplyFireRateBoost(Owner, multiplier, duration);
-    }
-
-    [TargetRpc]
-    private void TargetApplyFireRateBoost(NetworkConnection target, float multiplier, float duration)
-    {
-        ApplyFireRateBoost(multiplier, duration);
-    }
-
-    // -------------------- API - ANIMATION --------------------
-
-    public void ThrowRagdoll()
-    {
-        // Called from animation events
-        PlayRagdollVfx(transform.position, ragdollLaunchSpeed * transform.forward);
-    }
-
-    public void RefillAmmo()
-    {
-        // Called from animation events
-        if (!IsOwner)
-            return;
-
-        // The player may have spent this ammo type elsewhere since the reload started;
-        // if so, the clip stays empty.
-        if (_reloadingPlayer != null && _reloadingPlayer.TryConsumeAmmo(ammoType, clipSize))
-            _currentAmmo = clipSize;
-
-        _isReloading = false;
-        _reloadingPlayer = null;
-    }
-
-    // -------------------- API - HOLDING --------------------
-
-    /// <summary>Gives this weapon to a pawn's owner and puts it in one of the pawn's slots.</summary>
-    [Server]
-    public void ServerHold(Pawn holder, Slot slot)
-    {
-        GiveOwnership(holder.Owner);
-        // A starting weapon's first hold uses up its payout too, though no pickup collects it.
-        _hold.Value = new Hold { HolderId = holder.ObjectId, Slot = slot, PaysPickupAmmo = !_wasHeld };
-        _wasHeld = true;
-        // The holder may still be starting, before the server can look it up by id.
-        ApplyHold(holder);
-    }
-
-    /// <summary>
-    /// Called by the owner of the pawn that picked this weapon up, once its hold arrives. Ammo is
-    /// client-authoritative, so the owner adds it; the server decided whether this hold pays out.
-    /// </summary>
-    public void GivePickupAmmo(NetworkPlayer player)
-    {
-        if (player == null || !_hold.Value.PaysPickupAmmo)
-            return;
-
-        foreach (AmmoReward reward in pickupAmmo)
-        {
-            if (reward.type == ammoType)
-            {
-                player.AddAmmo(reward.type, reward.amount);
-                return;
-            }
-        }
-    }
-
-    /// <summary>Frees this weapon at a pose. Every peer then simulates its fall on its own.</summary>
-    [Server]
-    public void ServerDrop(Vector3 position, Quaternion rotation)
-    {
-        RemoveOwnership();
-        _hold.Value = default;
-        ObserversPlace(position, rotation);
-    }
-
-    /// <summary>
-    /// Called by the holder: a stowed weapon is hidden and stops what its trigger started. Ammo already
-    /// spent stays spent, and its cooldown keeps running, so switching away and back never skips it.
-    /// </summary>
-    public void SetStowed(bool stowed)
-    {
-        if (_isStowed == stowed)
-            return;
-
-        _isStowed = stowed;
-        if (stowed)
-        {
-            _burstShotsLeft = 0;
-            _altFireTapArmed = false;
-            if (_isReloading)
-            {
-                // Nothing was paid yet; a late RefillAmmo event finds no player and leaves the clip empty.
-                _isReloading = false;
-                _reloadingPlayer = null;
-                _animatorNeedsReset = true;
-            }
-        }
-        else if (_animatorNeedsReset)
-        {
-            _animatorNeedsReset = false;
-            RecordAnimatorDefaults();
-        }
-
-        RefreshPhysics();
-    }
-
-    /// <summary>Called by a pawn that starts: claims the weapons whose holds name it.</summary>
-    public static void ApplyHoldsFor(Pawn pawn)
-    {
-        foreach (Weapon weapon in Spawned)
-        {
-            if (weapon._hold.Value.Slot != Slot.None && weapon._hold.Value.HolderId == pawn.ObjectId)
-                weapon.ApplyHold(pawn);
-        }
-    }
-
-    /// <summary>Called by a pawn that stops: it may be pooled before its weapons' drops arrive.</summary>
-    public void DetachFromHolder()
-    {
-        if (Holder == null)
-            return;
-
-        Holder.Release(this);
-        Holder = null;
-        transform.SetParent(null, worldPositionStays: true);
-        RefreshUpgrades();
-        RefreshPhysics();
-    }
-
-    // -------------------- OBJECT CREATION --------------------
+    // -------------------- OBJECT LIFECYCLE --------------------
 
     private void Awake()
     {
@@ -436,7 +273,26 @@ public class Weapon : NetworkBehaviour
         _rendererDefaults = new bool[_renderers.Length];
         for (int i = 0; i < _renderers.Length; i++)
             _rendererDefaults[i] = _renderers[i].enabled;
+        ResetMaterialBlend();
         RefreshPhysics();
+    }
+
+    private void Update()
+    {
+        if (!enableDevilDaggersMaterialEffects)
+            return;
+
+        if (!IsOwner && Holder != null && !_isStowed)
+        {
+            bool firing = Holder.IsFiring;
+            UpdateDevilDaggersMaterialState(
+                firing,
+                pressedThisFrame: firing && !_remoteWasFiring,
+                releasedThisFrame: !firing && _remoteWasFiring);
+            _remoteWasFiring = firing;
+        }
+
+        AdvanceMaterialBlend(Time.deltaTime);
     }
 
     public override void OnStartNetwork()
@@ -476,17 +332,87 @@ public class Weapon : NetworkBehaviour
             ResetFiring();
     }
 
-    private void ResetFiring()
+    // -------------------- HOLDING & WORLD STATE --------------------
+
+    /// <summary>Gives this weapon to a pawn's owner and puts it in one of the pawn's slots.</summary>
+    [Server]
+    public void ServerHold(Pawn holder, Slot slot)
     {
-        _nextPullAt = 0;
-        _burstShotsLeft = 0;
-        _altFireTapArmed = false;
-        _currentAmmo = clipSize;
-        _isReloading = false;
-        _reloadingPlayer = null;
+        GiveOwnership(holder.Owner);
+        // A starting weapon's first hold uses up its payout too, though no pickup collects it.
+        _hold.Value = new Hold { HolderId = holder.ObjectId, Slot = slot, PaysPickupAmmo = !_wasHeld };
+        _wasHeld = true;
+        // The holder may still be starting, before the server can look it up by id.
+        ApplyHold(holder);
     }
 
-    // -------------------- HOLDING --------------------
+    /// <summary>Frees this weapon at a pose. Every peer then simulates its fall on its own.</summary>
+    [Server]
+    public void ServerDrop(Vector3 position, Quaternion rotation)
+    {
+        RemoveOwnership();
+        _hold.Value = default;
+        ObserversPlace(position, rotation);
+    }
+
+    /// <summary>
+    /// Called by the holder: a stowed weapon is hidden and stops what its trigger started. Ammo already
+    /// spent stays spent, and its cooldown keeps running, so switching away and back never skips it.
+    /// </summary>
+    public void SetStowed(bool stowed)
+    {
+        if (_isStowed == stowed)
+            return;
+
+        _isStowed = stowed;
+        if (stowed)
+        {
+            _burstShotsLeft = 0;
+            _altFireTapArmed = false;
+            _altFireConsumedThisHold = false;
+            ResetDevilDaggersAnimator();
+            ResetMaterialBlend();
+            if (_isReloading)
+            {
+                // Nothing was paid yet; a late RefillAmmo event finds no player and leaves the clip empty.
+                _isReloading = false;
+                _reloadingPlayer = null;
+                _animatorNeedsReset = true;
+            }
+        }
+        else if (_animatorNeedsReset)
+        {
+            _animatorNeedsReset = false;
+            RecordAnimatorDefaults();
+        }
+
+        RefreshPhysics();
+    }
+
+    /// <summary>Called by a pawn that starts: claims the weapons whose holds name it.</summary>
+    public static void ApplyHoldsFor(Pawn pawn)
+    {
+        foreach (Weapon weapon in Spawned)
+        {
+            if (weapon._hold.Value.Slot != Slot.None && weapon._hold.Value.HolderId == pawn.ObjectId)
+                weapon.ApplyHold(pawn);
+        }
+    }
+
+    /// <summary>Called by a pawn that stops: it may be pooled before its weapons' drops arrive.</summary>
+    public void DetachFromHolder()
+    {
+        if (Holder == null)
+            return;
+
+        Holder.Release(this);
+        Holder = null;
+        ResetDevilDaggersAnimator();
+        ResetMaterialBlend();
+        transform.SetParent(null, worldPositionStays: true);
+        RefreshUpgrades();
+        RefreshPhysics();
+    }
 
     private void OnHoldChanged(Hold prev, Hold next, bool asServer)
     {
@@ -532,59 +458,6 @@ public class Weapon : NetworkBehaviour
         RefreshPhysics();
     }
 
-    // -------------------- UPGRADES --------------------
-
-    /// <summary>
-    /// Drops the previous holder's upgrades and haste, then has the new holder's player push its own.
-    /// Runs on every peer: the fields are local, and only the owner fires.
-    /// </summary>
-    private void RefreshUpgrades()
-    {
-        // Starting weapons are held before their pawn's ControllingPlayer is set, so wait for it.
-        if (_upgradedBy != Holder)
-        {
-            if (_upgradedBy != null)
-                _upgradedBy.ControllingPlayer.OnChange -= OnHolderPlayerChanged;
-            _upgradedBy = Holder;
-            if (_upgradedBy != null)
-                _upgradedBy.ControllingPlayer.OnChange += OnHolderPlayerChanged;
-        }
-
-        spreadMultiplier = 1f;
-        _hasteUntil = 0f;
-        _hasteMultiplier = 1f;
-
-        NetworkPlayer player = Holder != null ? Holder.ControllingPlayer.Value : null;
-        if (player != null)
-            player.ApplyUpgradesTo(this);
-    }
-
-    private void OnHolderPlayerChanged(NetworkPlayer prev, NetworkPlayer next, bool asServer)
-    {
-        // A host gets both the server- and client-side callback; reapplying is idempotent but once is enough.
-        if (!asServer && IsServerStarted)
-            return;
-
-        RefreshUpgrades();
-    }
-
-    /// <summary>
-    /// An Animator writes every property its clips animate on every frame, even in states that don't
-    /// animate it, starting from values it records when its GameObject activates. A clip that animates
-    /// the root would otherwise keep writing the pose the weapon had before it was held. Neither
-    /// Rebind nor re-enabling the Animator records them again; reactivating the GameObject does.
-    /// Safe on a spawned NetworkObject: its OnDisable only acts while it's deinitializing.
-    /// </summary>
-    private void RecordAnimatorDefaults()
-    {
-        if (animator == null)
-            return;
-
-        animator.enabled = true;
-        gameObject.SetActive(false);
-        gameObject.SetActive(true);
-    }
-
     private Pawn FindPawn(int objectId)
     {
         NetworkObject nob = null;
@@ -623,7 +496,108 @@ public class Weapon : NetworkBehaviour
             _renderers[i].enabled = _rendererDefaults[i] && !_isStowed;
     }
 
+    /// <summary>
+    /// An Animator writes every property its clips animate on every frame, even in states that don't
+    /// animate it, starting from values it records when its GameObject activates. A clip that animates
+    /// the root would otherwise keep writing the pose the weapon had before it was held. Neither
+    /// Rebind nor re-enabling the Animator records them again; reactivating the GameObject does.
+    /// Safe on a spawned NetworkObject: its OnDisable only acts while it's deinitializing.
+    /// </summary>
+    private void RecordAnimatorDefaults()
+    {
+        if (animator == null)
+            return;
+
+        animator.enabled = true;
+        gameObject.SetActive(false);
+        gameObject.SetActive(true);
+    }
+
     // -------------------- FIRING --------------------
+
+    /// <summary>
+    /// Called by the pawn every frame with the state of this weapon's fire button.
+    /// </summary>
+    public void TickTrigger(Pawn pawnOwner, bool held, bool pressedThisFrame, bool releasedThisFrame = false)
+    {
+        if (!IsOwner)
+            return;
+
+        if (enableDevilDaggersMaterialEffects)
+            UpdateDevilDaggersMaterialState(held, pressedThisFrame, releasedThisFrame, canFire: Time.time >= _nextPullAt);
+
+        // A burst keeps going after the button is released, and nothing else happens until it ends.
+        if (IsBursting)
+        {
+            AdvanceBurst(pawnOwner);
+            return;
+        }
+
+        if (enableDevilDaggersAltFire)
+        {
+            if (pressedThisFrame)
+                _altFireConsumedThisHold = false;
+
+            // Arm a tap once the weapon is ready, including if the button was already held during recovery lockout.
+            if ((held || pressedThisFrame) && !_altFireTapArmed && !_altFireConsumedThisHold && Time.time >= _nextPullAt)
+            {
+                _altFireTapArmed = true;
+                _altFirePressTime = Time.time;
+            }
+
+            if (releasedThisFrame)
+            {
+                bool triggerAltFire = _altFireTapArmed && (Time.time - _altFirePressTime <= altFireTapWindow);
+                _altFireTapArmed = false;
+                _altFireConsumedThisHold = false;
+                if (triggerAltFire)
+                {
+                    FireDevilDaggersAltFire(pawnOwner);
+                    UpdateDevilDaggersAnimator(isCharging: false, isPrimaryFiring: false);
+                    return;
+                }
+            }
+            else if (!held)
+            {
+                _altFireTapArmed = false;
+                _altFireConsumedThisHold = false;
+            }
+            else if (_altFireTapArmed && Time.time - _altFirePressTime >= altFireTapWindow)
+            {
+                _altFireTapArmed = false;
+                _altFireConsumedThisHold = true;
+            }
+
+            // Hold primary fire until the tap window elapses so a tap only fires the shotgun blast.
+            if (_altFireTapArmed)
+            {
+                UpdateDevilDaggersAnimator(isCharging: true, isPrimaryFiring: false);
+                return;
+            }
+
+            UpdateDevilDaggersAnimator(isCharging: false, isPrimaryFiring: held && _altFireConsumedThisHold);
+        }
+
+        bool isAutomatic = fireMode is FireMode.Automatic or FireMode.BurstAutomatic;
+        bool wantsPull = isAutomatic ? held : pressedThisFrame;
+        if (!wantsPull)
+            return;
+
+        TryPullTrigger(pawnOwner);
+    }
+
+    private void ResetFiring()
+    {
+        _nextPullAt = 0;
+        _burstShotsLeft = 0;
+        _altFireTapArmed = false;
+        _altFireConsumedThisHold = false;
+        _currentAmmo = clipSize;
+        _isReloading = false;
+        _reloadingPlayer = null;
+        ResetDevilDaggersAnimator();
+        ResetMaterialBlend();
+    }
 
     private void TryPullTrigger(Pawn pawnOwner)
     {
@@ -665,6 +639,13 @@ public class Weapon : NetworkBehaviour
     private void Fire(Pawn pawnOwner, PreciseTick tick)
     {
         FireVolley(pawnOwner, tick, projectilePrefab, projectilesPerShot, spreadAngle, fixedSpreadAngle);
+
+        if (enableDevilDaggersMaterialEffects)
+        {
+            if (_primaryShotFlashNext)
+                FlashMaterialToDarkest(BrighterWeights);
+            _primaryShotFlashNext = !_primaryShotFlashNext;
+        }
     }
 
     private void FireDevilDaggersAltFire(Pawn pawnOwner)
@@ -687,7 +668,18 @@ public class Weapon : NetworkBehaviour
             prefab,
             altFireProjectilesPerShot,
             altFireSpreadAngle,
-            altFireFixedSpreadAngle);
+            altFireFixedSpreadAngle,
+            altFireInnerSpreadAngle,
+            altFireInnerSpreadFraction);
+
+        if (CanDriveDevilDaggersAnimator)
+            animator.SetTrigger(AltFiredHash);
+
+        if (enableDevilDaggersMaterialEffects)
+        {
+            _materialState = MaterialFireState.Idle;
+            FlashMaterialToDarkest(BrightestWeights);
+        }
 
         if (altFirePickupRepelForce > 0f && IsSpawned)
             ServerNotifyAltFire(pawnOwner.Center);
@@ -705,27 +697,18 @@ public class Weapon : NetworkBehaviour
         Projectile prefab,
         int count,
         float randomSpread,
-        float fixedSpread)
+        float fixedSpread,
+        float innerSpread = 0f,
+        float innerFraction = 0f)
     {
+        int innerCount = innerSpread > 0f && innerFraction > 0f
+            ? Mathf.Clamp(Mathf.RoundToInt(count * innerFraction), 0, count)
+            : 0;
+
         for (int i = 0; i < count; i++)
-            LaunchProjectile(pawnOwner, tick, prefab, i, count, randomSpread, fixedSpread);
+            LaunchProjectile(pawnOwner, tick, prefab, i, count, randomSpread, fixedSpread, innerSpread, innerCount);
 
         PlayVfx();
-    }
-
-    /// <summary>
-    /// Pays for one trigger pull: from the clip, or from the controlling player's ammo when clipless.
-    /// </summary>
-    private bool TrySpendAmmo(Pawn pawnOwner)
-    {
-        if (HasClip)
-        {
-            _currentAmmo -= ammoPerShot;
-            return true;
-        }
-
-        NetworkPlayer player = pawnOwner.ControllingPlayer.Value;
-        return player != null && player.TryConsumeAmmo(ammoType, ammoPerShot);
     }
 
     private void LaunchProjectile(
@@ -735,9 +718,11 @@ public class Weapon : NetworkBehaviour
         int projectileIndex,
         int count,
         float randomSpread,
-        float fixedSpread)
+        float fixedSpread,
+        float innerSpread,
+        int innerCount)
     {
-        var fireRot = CalculateSpread(projectileIndex, count, randomSpread, fixedSpread);
+        var fireRot = CalculateSpread(projectileIndex, count, randomSpread, fixedSpread, innerSpread, innerCount);
         var firePos = muzzlePoint.position;
 
         NetworkObject nob = InstanceFinder.NetworkManager.GetPooledInstantiated(
@@ -757,21 +742,120 @@ public class Weapon : NetworkBehaviour
         InstanceFinder.NetworkManager.ServerManager.Spawn(nob, Owner);
     }
 
-    private Quaternion CalculateSpread(int projectileIndex, int count, float randomSpread, float fixedSpread)
+    private Quaternion CalculateSpread(
+        int projectileIndex,
+        int count,
+        float randomSpread,
+        float fixedSpread,
+        float innerSpread,
+        int innerCount)
     {
-        // Fixed spread: fan the shot's projectiles evenly across the arc, edge to edge
-        float fixedYaw = 0f;
-        if (count > 1)
-            fixedYaw = fixedSpread * ((float)projectileIndex / (count - 1) - 0.5f);
+        float boost = SpreadBoost;
+        bool isInner = innerCount > 0 && projectileIndex < innerCount;
 
-        // Random spread within a cone
-        float spread = randomSpread * spreadMultiplier;
-        float randomYaw = Random.Range(-spread / 2, spread / 2);
-        float randomPitch = Random.Range(-spread / 6, spread / 6);
-        return muzzlePoint.rotation * Quaternion.Euler(randomPitch, fixedYaw + randomYaw, 0);
+        // Fixed spread: fan outer projectiles across the full arc; inner projectiles stay inside innerSpread.
+        float fixedYaw = 0f;
+        if (isInner)
+        {
+            float spread = innerSpread * spreadMultiplier * boost;
+            float randomYaw = Random.Range(-spread / 2, spread / 2);
+            float randomPitch = Random.Range(-spread / 3, spread / 3);
+            return muzzlePoint.rotation * Quaternion.Euler(randomPitch, randomYaw, 0);
+        }
+
+        int outerCount = count - innerCount;
+        int outerIndex = projectileIndex - innerCount;
+        if (outerCount > 1)
+            fixedYaw = fixedSpread * boost * ((float)outerIndex / (outerCount - 1) - 0.5f);
+
+        // Random spread within the outer cone
+        float outerSpread = randomSpread * spreadMultiplier * boost;
+        float outerYaw = Random.Range(-outerSpread / 2, outerSpread / 2);
+        float outerPitch = Random.Range(-outerSpread / 3, outerSpread / 3);
+        return muzzlePoint.rotation * Quaternion.Euler(outerPitch, fixedYaw + outerYaw, 0);
     }
 
-    // -------------------- ANIMATION --------------------
+    // -------------------- AMMO & RELOADING --------------------
+
+    public void TryReload(Pawn pawnOwner, PreciseTick tick)
+    {
+        if (!IsOwner)
+            return;
+
+        if (!HasClip)
+            return;
+
+        if (_currentAmmo == clipSize)
+            return;
+
+        if (_isReloading)
+            return;
+
+        if (IsBursting)
+            return;
+
+        // A reload needs a full clip's worth of the player's ammo.
+        NetworkPlayer player = pawnOwner.ControllingPlayer.Value;
+        if (player == null || player.GetAmmo(ammoType) < clipSize)
+            return;
+
+        _currentAmmo = 0;
+        _isReloading = true;
+        _reloadingPlayer = player;
+
+        PlayReloadAnimation();
+    }
+
+    public void RefillAmmo()
+    {
+        // Called from animation events
+        if (!IsOwner)
+            return;
+
+        // The player may have spent this ammo type elsewhere since the reload started;
+        // if so, the clip stays empty.
+        if (_reloadingPlayer != null && _reloadingPlayer.TryConsumeAmmo(ammoType, clipSize))
+            _currentAmmo = clipSize;
+
+        _isReloading = false;
+        _reloadingPlayer = null;
+        ResetDevilDaggersAnimator();
+        ResetMaterialBlend();
+    }
+
+    /// <summary>
+    /// Called by the owner of the pawn that picked this weapon up, once its hold arrives. Ammo is
+    /// client-authoritative, so the owner adds it; the server decided whether this hold pays out.
+    /// </summary>
+    public void GivePickupAmmo(NetworkPlayer player)
+    {
+        if (player == null || !_hold.Value.PaysPickupAmmo)
+            return;
+
+        foreach (AmmoReward reward in pickupAmmo)
+        {
+            if (reward.type == ammoType)
+            {
+                player.AddAmmo(reward.type, reward.amount);
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Pays for one trigger pull: from the clip, or from the controlling player's ammo when clipless.
+    /// </summary>
+    private bool TrySpendAmmo(Pawn pawnOwner)
+    {
+        if (HasClip)
+        {
+            _currentAmmo -= ammoPerShot;
+            return true;
+        }
+
+        NetworkPlayer player = pawnOwner.ControllingPlayer.Value;
+        return player != null && player.TryConsumeAmmo(ammoType, ammoPerShot);
+    }
 
     private void PlayReloadAnimation()
     {
@@ -779,7 +863,78 @@ public class Weapon : NetworkBehaviour
             animator.SetTrigger(ReloadedHash);
     }
 
+    // -------------------- UPGRADES & HASTE --------------------
+
+    /// <summary>Fires at <see cref="hasteFireRate"/> for the next <paramref name="duration"/> seconds.</summary>
+    public void ApplyHaste(float duration)
+    {
+        ApplyFireRateBoost(hasteFireRate, duration);
+    }
+
+    /// <summary>Temporarily multiplies fire rate and spread for <paramref name="duration"/> seconds.</summary>
+    public void ApplyFireRateBoost(float multiplier, float duration, float spreadBoostMultiplier = 1f)
+    {
+        _hasteMultiplier = Mathf.Max(1f, multiplier);
+        _hasteSpreadMultiplier = Mathf.Max(0f, spreadBoostMultiplier);
+        _hasteUntil = Time.time + duration;
+    }
+
+    /// <summary>Server: delivers a temporary fire-rate and spread boost to this weapon's owning peer.</summary>
+    [Server]
+    public void ServerApplyFireRateBoost(float multiplier, float duration, float spreadBoostMultiplier = 1f)
+    {
+        if (Owner.IsValid)
+            TargetApplyFireRateBoost(Owner, multiplier, duration, spreadBoostMultiplier);
+    }
+
+    [TargetRpc]
+    private void TargetApplyFireRateBoost(NetworkConnection target, float multiplier, float duration, float spreadBoostMultiplier)
+    {
+        ApplyFireRateBoost(multiplier, duration, spreadBoostMultiplier);
+    }
+
+    /// <summary>
+    /// Drops the previous holder's upgrades and haste, then has the new holder's player push its own.
+    /// Runs on every peer: the fields are local, and only the owner fires.
+    /// </summary>
+    private void RefreshUpgrades()
+    {
+        // Starting weapons are held before their pawn's ControllingPlayer is set, so wait for it.
+        if (_upgradedBy != Holder)
+        {
+            if (_upgradedBy != null)
+                _upgradedBy.ControllingPlayer.OnChange -= OnHolderPlayerChanged;
+            _upgradedBy = Holder;
+            if (_upgradedBy != null)
+                _upgradedBy.ControllingPlayer.OnChange += OnHolderPlayerChanged;
+        }
+
+        spreadMultiplier = 1f;
+        _hasteUntil = 0f;
+        _hasteMultiplier = 1f;
+        _hasteSpreadMultiplier = 1f;
+
+        NetworkPlayer player = Holder != null ? Holder.ControllingPlayer.Value : null;
+        if (player != null)
+            player.ApplyUpgradesTo(this);
+    }
+
+    private void OnHolderPlayerChanged(NetworkPlayer prev, NetworkPlayer next, bool asServer)
+    {
+        // A host gets both the server- and client-side callback; reapplying is idempotent but once is enough.
+        if (!asServer && IsServerStarted)
+            return;
+
+        RefreshUpgrades();
+    }
+
     // -------------------- VFX --------------------
+
+    public void ThrowRagdoll()
+    {
+        // Called from animation events
+        PlayRagdollVfx(transform.position, ragdollLaunchSpeed * transform.forward);
+    }
 
     private void PlayVfx()
     {
@@ -787,7 +942,10 @@ public class Weapon : NetworkBehaviour
             Instantiate(smokeEffects, muzzlePoint.position, muzzlePoint.rotation);
         // Hand-made fire clips win over the procedural kick. The kick also sizes the muzzle flash, so it goes first.
         if (animator != null)
-            animator.SetTrigger(FiredHash);
+        {
+            if (!enableDevilDaggersAltFire)
+                animator.SetTrigger(FiredHash);
+        }
         else if (kick != null)
             kick.Play();
         if (muzzleFlash != null)
@@ -806,5 +964,174 @@ public class Weapon : NetworkBehaviour
         Rigidbody rd = Instantiate(ragdoll, spawnPoint, transform.rotation);
         rd.AddForce(launchVelocity, ForceMode.VelocityChange);
         rd.AddTorque(ragdollRotationalLaunchSpeed * transform.right, ForceMode.VelocityChange);
+    }
+
+    private bool CanDriveDevilDaggersAnimator =>
+        enableDevilDaggersAltFire && animator != null && animator.isActiveAndEnabled && animator.runtimeAnimatorController != null;
+
+    private void UpdateDevilDaggersAnimator(bool isCharging, bool isPrimaryFiring)
+    {
+        if (!CanDriveDevilDaggersAnimator)
+            return;
+
+        animator.SetBool(IsChargingHash, isCharging);
+        animator.SetBool(IsPrimaryFiringHash, isPrimaryFiring);
+    }
+
+    private void ResetDevilDaggersAnimator()
+    {
+        if (!CanDriveDevilDaggersAnimator)
+            return;
+
+        animator.SetBool(IsChargingHash, false);
+        animator.SetBool(IsPrimaryFiringHash, false);
+        animator.ResetTrigger(AltFiredHash);
+    }
+
+    private void UpdateDevilDaggersMaterialState(bool held, bool pressedThisFrame, bool releasedThisFrame, bool canFire = true)
+    {
+        if (releasedThisFrame || (!held && _materialState != MaterialFireState.Idle))
+        {
+            bool remoteAltFire = !IsOwner && enableDevilDaggersAltFire && releasedThisFrame
+                && _materialState == MaterialFireState.Pressed
+                && Time.time - _materialPressTime <= altFireTapWindow;
+            if (remoteAltFire)
+            {
+                _materialState = MaterialFireState.Idle;
+                FlashMaterialToDarkest(BrightestWeights);
+                return;
+            }
+
+            _materialState = MaterialFireState.Idle;
+            if (!_isMaterialBlending || (_materialTargetWeights != DarkestWeights && !_materialBlendToDarkestAfter))
+                StartMaterialBlend(DarkestWeights, releaseBlendDuration);
+        }
+        else if (_materialState == MaterialFireState.Idle && (held || pressedThisFrame) && canFire)
+        {
+            _materialState = MaterialFireState.Pressed;
+            _materialPressTime = Time.time;
+            _primaryShotFlashNext = true;
+            StartMaterialBlend(BrightestWeights, pressBlendDuration);
+        }
+        else if (_materialState == MaterialFireState.Pressed && held
+            && Time.time - _materialPressTime >= altFireTapWindow)
+        {
+            _materialState = MaterialFireState.Held;
+            if (!IsOwner)
+            {
+                FlashMaterialToDarkest(BrighterWeights);
+                _remoteNextPrimaryFlashAt = Time.time + Mathf.Max(cooldown, 0.01f) * 2f;
+            }
+        }
+        else if (!IsOwner && _materialState == MaterialFireState.Held && held && Time.time >= _remoteNextPrimaryFlashAt)
+        {
+            FlashMaterialToDarkest(BrighterWeights);
+            _remoteNextPrimaryFlashAt = Time.time + Mathf.Max(cooldown, 0.01f) * 2f;
+        }
+    }
+
+    private void FlashMaterialToDarkest(Vector4 peakWeights)
+    {
+        if (shotFlashBlendDuration <= 0f || _materialCurrentWeights == peakWeights)
+        {
+            _materialCurrentWeights = peakWeights;
+            ApplyMaterialWeights(peakWeights);
+            StartMaterialBlend(DarkestWeights, releaseBlendDuration);
+            return;
+        }
+
+        StartMaterialBlend(peakWeights, shotFlashBlendDuration);
+        _materialBlendToDarkestAfter = true;
+    }
+
+    private void StartMaterialBlend(Vector4 targetWeights, float duration)
+    {
+        _materialBlendToDarkestAfter = false;
+
+        if (_materialCurrentWeights == targetWeights)
+        {
+            _isMaterialBlending = false;
+            return;
+        }
+
+        _materialStartWeights = _materialCurrentWeights;
+        _materialTargetWeights = targetWeights;
+        _materialBlendElapsed = 0f;
+
+        if (duration <= 0f)
+        {
+            _materialCurrentWeights = targetWeights;
+            _isMaterialBlending = false;
+            ApplyMaterialWeights(_materialCurrentWeights);
+            return;
+        }
+
+        _materialBlendDuration = duration;
+        _isMaterialBlending = true;
+    }
+
+    private void AdvanceMaterialBlend(float dt)
+    {
+        if (!_isMaterialBlending)
+            return;
+
+        _materialBlendElapsed += dt;
+        float t = Mathf.Clamp01(_materialBlendElapsed / _materialBlendDuration);
+        _materialCurrentWeights = Vector4.Lerp(_materialStartWeights, _materialTargetWeights, t);
+        ApplyMaterialWeights(_materialCurrentWeights);
+
+        if (t >= 1f)
+        {
+            _isMaterialBlending = false;
+            if (_materialBlendToDarkestAfter)
+            {
+                _materialBlendToDarkestAfter = false;
+                StartMaterialBlend(DarkestWeights, releaseBlendDuration);
+            }
+        }
+    }
+
+    private void ResetMaterialBlend()
+    {
+        _materialState = MaterialFireState.Idle;
+        _remoteWasFiring = false;
+        _primaryShotFlashNext = true;
+        _remoteNextPrimaryFlashAt = 0f;
+        _isMaterialBlending = false;
+        _materialBlendToDarkestAfter = false;
+        _materialStartWeights = DarkestWeights;
+        _materialCurrentWeights = DarkestWeights;
+        _materialTargetWeights = DarkestWeights;
+        _materialBlendElapsed = 0f;
+
+        if (enableDevilDaggersMaterialEffects)
+            ApplyMaterialWeights(DarkestWeights);
+    }
+
+    private void ApplyMaterialWeights(Vector4 weights)
+    {
+        _materialBlock ??= new MaterialPropertyBlock();
+
+        if (materialEffectRenderer != null)
+        {
+            materialEffectRenderer.GetPropertyBlock(_materialBlock);
+            _materialBlock.SetVector(BlendWeightsId, weights);
+            materialEffectRenderer.SetPropertyBlock(_materialBlock);
+            return;
+        }
+
+        if (_renderers == null)
+            return;
+
+        for (int i = 0; i < _renderers.Length; i++)
+        {
+            Renderer r = _renderers[i];
+            if (r == null)
+                continue;
+
+            r.GetPropertyBlock(_materialBlock);
+            _materialBlock.SetVector(BlendWeightsId, weights);
+            r.SetPropertyBlock(_materialBlock);
+        }
     }
 }

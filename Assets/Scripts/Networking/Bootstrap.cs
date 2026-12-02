@@ -92,7 +92,9 @@ public class Bootstrap : MonoBehaviour
         // Dev networking (the debug Tugboat manager, self-hosting) is for the Editor and development builds only.
         if (!Debug.isDebugBuild) return;
 
-        Destroy(prodNetworkManagerObject);
+        // Destroy synchronously before starting networking/loading scenes to avoid a Unity 6 Editor
+        // deadlock between DelayedDestroyCallback (CommitBatchDelete -> SceneTracker) and PreloadManager.
+        DestroyImmediate(prodNetworkManagerObject);
         Debug.Log("Start dev bootstrap");
 
         #if UNITY_WEBGL && !UNITY_EDITOR
@@ -133,7 +135,9 @@ public class Bootstrap : MonoBehaviour
 
     void StartLocalBootstrap()
     {
-        Destroy(prodNetworkManagerObject);
+        // Destroy synchronously before SceneManager.LoadScene so DelayedDestroyCallback cannot race
+        // with PreloadManager's LoadSceneOperation and deadlock the Editor.
+        DestroyImmediate(prodNetworkManagerObject);
         var tugboat = debugNetworkManagerObject.GetComponent<Tugboat>();
         DestroyImmediate(tugboat);
         debugNetworkManagerObject.AddComponent<CanoeWebRTC>();
@@ -146,7 +150,9 @@ public class Bootstrap : MonoBehaviour
 
     void StartProdBootstrap()
     {
-        Destroy(debugNetworkManagerObject);
+        // Destroy synchronously before SceneManager.LoadScene so DelayedDestroyCallback cannot race
+        // with PreloadManager's LoadSceneOperation and deadlock the Editor.
+        DestroyImmediate(debugNetworkManagerObject);
         Debug.Log("Start prod bootstrap");
         prodNetworkManagerObject.SetActive(true);
         // Per scene-loading invariant on this class: offlineSceneName must have zero

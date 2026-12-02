@@ -76,6 +76,10 @@ public struct MovementConfig
              "Multiplayer HL2 doesn't have it.")]
     public bool JumpForwardBoost;
 
+    [Tooltip("When enabled, holding jump continuously bunny-hops on the first tick after landing (skips ground friction). " +
+             "When disabled, each jump requires a fresh press (HL2's behavior).")]
+    public bool AutoBunnyHop;
+
     [Header("Hull")]
     [Tooltip("Hull width (VEC_HULL_MAX.x - VEC_HULL_MIN.x). The CharacterController's diameter.")]
     public float HullWidth;
@@ -146,6 +150,7 @@ public struct MovementConfig
         JumpBufferTime = 0.1f,
         NonJumpVelocity = 140f,
         JumpForwardBoost = false,
+        AutoBunnyHop = false,
         HullWidth = 32f,
         StandHeight = 72f,
         CrouchHeight = 36f,

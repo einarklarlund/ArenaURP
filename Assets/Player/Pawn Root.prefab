@@ -331,7 +331,9 @@ MonoBehaviour:
     NetworkManager: {fileID: 0}
     NetworkBehaviour: {fileID: 0}
     _value: 12
-  regenDelay: 3
+  enableHealthRegen: 0
+  healthRegenPerSecond: 3
+  healthRegenDelay: 3
   startingPrimaryWeapon: {fileID: 85172246880445882, guid: f0743866f699a4cc68edafc1215c5acd, type: 3}
   startingSecondaryWeapon: {fileID: 0}
   holdPoint: {fileID: 1277741090175203389}

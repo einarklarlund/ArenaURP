@@ -114,8 +114,8 @@ public static class MovementProcessor
         if (!state.IsGrounded)
             return;
 
-        // Don't pogo stick: holding jump doesn't jump again, unless the press that is held is still buffered
-        if (state.JumpWasHeld && state.JumpBuffer <= 0f)
+        // Don't pogo stick: holding jump doesn't jump again, unless auto-bhop is enabled or the press is still buffered
+        if (!config.AutoBunnyHop && state.JumpWasHeld && state.JumpBuffer <= 0f)
             return;
 
         // Can't jump while standing up from a crouch

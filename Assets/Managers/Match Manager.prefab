@@ -46,6 +46,7 @@ GameObject:
   - component: {fileID: 8141144086800092800}
   - component: {fileID: 3041985307591424551}
   - component: {fileID: 9062784185417845322}
+  - component: {fileID: 6179534683381425489}
   m_Layer: 0
   m_Name: Match Manager
   m_TagString: Untagged
@@ -70,6 +71,7 @@ Transform:
   - {fileID: 849793349847830004}
   - {fileID: 6281423592381786758}
   - {fileID: 7481384357807290507}
+  - {fileID: 824751731679884769}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &8273908882509083322
@@ -87,12 +89,21 @@ MonoBehaviour:
   _componentIndexCache: 0
   _addedNetworkObject: {fileID: 7810952112853308401}
   _networkObjectCache: {fileID: 7810952112853308401}
-  humanPawnPrefab: {fileID: 7121626455967874014, guid: 4163e66ff070a4d4396209fb4709e9a2, type: 3}
-  botPawnPrefab: {fileID: 7718353176031296458, guid: 72028ba560df64c94ad5075a1b37ed4d, type: 3}
-  spawnPoints:
+  defaultMode: 0
+  nuclearThronePawnPrefab: {fileID: 7121626455967874014, guid: 4163e66ff070a4d4396209fb4709e9a2, type: 3}
+  nuclearThroneBotPawnPrefab: {fileID: 7718353176031296458, guid: 72028ba560df64c94ad5075a1b37ed4d, type: 3}
+  nuclearThroneSpawnPoints:
   - {fileID: 962107430633237434}
   - {fileID: 849793349847830004}
   - {fileID: 6281423592381786758}
+  nuclearThroneRespawnTime: 15
+  devilDaggersArena: {fileID: 1004745109591947973}
+  devilDaggersPawnPrefab: {fileID: 5503358725016182007, guid: 5a645b2c64f6b46fe8f42a932524add8, type: 3}
+  devilDaggersBotPawnPrefab: {fileID: 0}
+  devilDaggersSpawnPoints:
+  - {fileID: 2704129500955065380}
+  - {fileID: 7426490442793857350}
+  devilDaggersRespawnTime: 2
   beginMatchCountdown: 3
   endMatchCountdown: 20
   matchDuration: 600
@@ -259,6 +270,26 @@ MonoBehaviour:
   _addedNetworkObject: {fileID: 7810952112853308401}
   _networkObjectCache: {fileID: 0}
   settings: {fileID: 11400000, guid: dc43df6b5a4694304bd5cd1054a73272, type: 2}
+--- !u!114 &6179534683381425489
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 711997956381162585}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c38c34cdc651e4f3e9225f86ad3ead8e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TowerDirector
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 7810952112853308401}
+  _networkObjectCache: {fileID: 0}
+  towerPrefab: {fileID: 7419383131108913147, guid: 281ec6ca4ae05420c92dc012fb9a8ab8, type: 3}
+  spawnPoints:
+  - {fileID: 6729327288108528961}
+  initialSpawnDelay: 3
+  respawnDelay: 10
 --- !u!1 &3849547752077164299
 GameObject:
   m_ObjectHideFlags: 0
@@ -352,3 +383,89 @@ Transform:
   m_Children: []
   m_Father: {fileID: 844217296461668172}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1001 &600201250385061922
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 844217296461668172}
+    m_Modifications:
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 406948502979711719, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_Name
+      value: Devil Daggers Arena
+      objectReference: {fileID: 0}
+    - target: {fileID: 406948502979711719, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+--- !u!4 &824751731679884769 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 226953012459380163, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+  m_PrefabInstance: {fileID: 600201250385061922}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &1004745109591947973 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 406948502979711719, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+  m_PrefabInstance: {fileID: 600201250385061922}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &2704129500955065380 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 3301886947628602374, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+  m_PrefabInstance: {fileID: 600201250385061922}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &6729327288108528961 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 6140385793878744419, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+  m_PrefabInstance: {fileID: 600201250385061922}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &7426490442793857350 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 8017645861682927972, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
+  m_PrefabInstance: {fileID: 600201250385061922}
+  m_PrefabAsset: {fileID: 0}

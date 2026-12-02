@@ -63,7 +63,9 @@ public class Pickup : NetworkBehaviour
     [SerializeField] private float magnetDamping = 1.5f;
     [Tooltip("Fire-rate multiplier granted to the collecting player's held weapon.")]
     [SerializeField] private float fireRateMultiplier = 1.5f;
-    [Tooltip("Seconds the fire-rate boost lasts.")]
+    [Tooltip("Spread multiplier granted to the collecting player's held weapon while the boost is active.")]
+    [SerializeField] private float spreadMultiplier = 2f;
+    [Tooltip("Seconds the fire-rate and spread boost lasts.")]
     [SerializeField] private float fireRateDuration = 8f;
 
     [Header("Tumble")]
@@ -235,7 +237,7 @@ public class Pickup : NetworkBehaviour
             Vector3 toPawn = pawn.Center - _rb.position;
             if (toPawn.magnitude <= collectDistance)
             {
-                pawn.PrimaryWeapon?.ServerApplyFireRateBoost(fireRateMultiplier, fireRateDuration);
+                pawn.PrimaryWeapon?.ServerApplyFireRateBoost(fireRateMultiplier, fireRateDuration, spreadMultiplier);
                 Despawn();
                 return;
             }

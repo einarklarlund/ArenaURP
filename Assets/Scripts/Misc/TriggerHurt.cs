@@ -1,29 +1,28 @@
-using FishNet.Object;
+using FishNet;
 using UnityEngine;
 
 [RequireComponent(typeof(Collider))]
-public class TriggerHurt : NetworkBehaviour
+public class TriggerHurt : MonoBehaviour
 {
     [Header("Boxcast Settings")]
-    [SerializeField] private int damage;
+    [SerializeField] private int damage = 9999;
 
     private void OnTriggerEnter(Collider other)
     {
-        // Hazard damage is server-authoritative; clients react via replication. Without this guard every peer's
-        // local physics would call the all-peer predictive Health.TakeDamage — spurious client hit VFX, and on a
-        // host the death/respawn chain runs twice.
-        if (!IsServerStarted) return;
+        // Hazard damage is server-authoritative; clients react via replication.
+        if (!InstanceFinder.IsServerStarted) return;
 
-        if (other.TryGetComponent<IDamageable>(out var damageable))
+        DamageInfo info = new()
         {
-            DamageInfo info = new()
-            {
-                Amount = damage,
-                Attacker = null,
-                HitPoint = other.transform.position,
-                Type = DamageType.Environment
-            };
+            Amount = damage,
+            Attacker = null,
+            HitPoint = other.transform.position,
+            Type = DamageType.Environment
+        };
+
+        if (other.TryGetComponent<Pawn>(out var pawn))
+            pawn.TakeDamage(info);
+        else if (other.TryGetComponent<IDamageable>(out var damageable))
             damageable.TakeDamage(info);
-        }
     }
 }

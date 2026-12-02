@@ -26,8 +26,17 @@ public class Pawn : NetworkBehaviour
     [AllowMutableSyncType]
     public SyncVar<int> MaxHealth = new(21, new SyncTypeSettings(WritePermission.ServerOnly));
 
-    [Tooltip("Seconds without taking damage before health regeneration (from upgrades) starts.")]
-    [SerializeField] private float regenDelay = 3f;
+    [Tooltip("When enabled, this pawn regenerates health at Health Regen Per Second without needing an upgrade.")]
+    [SerializeField] private bool enableHealthRegen;
+
+    [Tooltip("Health per second regenerated when Enable Health Regen is checked.")]
+    [Min(0)]
+    [SerializeField] private float healthRegenPerSecond = 3f;
+
+    [Tooltip("Seconds without taking damage before health regeneration starts.")]
+    [FormerlySerializedAs("regenDelay")]
+    [Min(0)]
+    [SerializeField] private float healthRegenDelay = 3f;
 
     [Header("Weapon")]
 
@@ -61,6 +70,35 @@ public class Pawn : NetworkBehaviour
     
     [SerializeField] Transform cameraTransform;
     private Camera PawnCamera => cameraTransform.GetComponent<Camera>();
+
+    [Header("Viewmodel Lag")]
+
+    [Tooltip("Shifts the held weapon opposite to camera turns, like Half-Life 2's CalcViewModelLag.")]
+    [SerializeField] private bool enableViewmodelLag = true;
+
+    [Tooltip("How fast the lagged facing vector catches up to the camera (1/s). HL2 uses 5.")]
+    [Min(0f)]
+    [SerializeField] private float viewmodelLagSpeed = 5f;
+
+    [Tooltip("Maximum angle (degrees) the lagged facing can trail behind the camera. Prevents fast spins from lapping the lag vector.")]
+    [Range(0f, 89f)]
+    [SerializeField] private float viewmodelMaxLagAngle = 30f;
+
+    [Tooltip("Meters of viewmodel offset per unit of facing lag. HL2's 5 HU is ~0.14 m at 2/72 m/HU.")]
+    [Min(0f)]
+    [SerializeField] private float viewmodelLagScale = 0.14f;
+
+    [Tooltip("Meters the viewmodel dips downward when jumping. 0 disables.")]
+    [Min(0f)]
+    [SerializeField] private float viewmodelJumpOffset = 0.04f;
+
+    [Tooltip("Meters the viewmodel pushes upward when landing. 0 disables.")]
+    [Min(0f)]
+    [SerializeField] private float viewmodelLandOffset = 0.04f;
+
+    [Tooltip("How quickly the jump/land viewmodel nudge peaks and settles back to rest (1/s).")]
+    [Min(0f)]
+    [SerializeField] private float viewmodelJumpLandSpeed = 12f;
 
     // VFX events (predicted client-side)
     public event Action<DamageInfo> OnDamageTaken;
@@ -109,6 +147,13 @@ public class Pawn : NetworkBehaviour
     private float _lastScrollAt = float.NegativeInfinity;
     // What the local player is aiming at to interact with. Compared by reference: a despawned target still differs from null.
     private Component _interactTarget;
+    // Viewmodel lag & jump/land state. Local player only.
+    private Vector3 _holdPointRestLocalPosition;
+    private Vector3 _viewmodelLastFacing;
+    private bool _hasViewmodelLastFacing;
+    private float _viewmodelVerticalOffset;
+    private float _viewmodelVerticalVelocity;
+    private float _viewmodelVerticalTarget;
 
     /// <summary>The center of the pawn's body, in world space.</summary>
     public Vector3 Center => controller.transform.TransformPoint(controller.center);
@@ -205,7 +250,7 @@ public class Pawn : NetworkBehaviour
     /// <summary>Scales max speed on the ground and in the air. Read by the owner, which moves the pawn.</summary>
     [NonSerialized] public float MoveSpeedMultiplier = 1f;
 
-    /// <summary>Health per second once <see cref="regenDelay"/> passes without damage. Read by the server, which ticks it.</summary>
+    /// <summary>Health per second once <see cref="healthRegenDelay"/> passes without damage. Read by the server, which ticks it.</summary>
     [NonSerialized] public float RegenPerSecond;
 
     /// <summary>Scales <see cref="basePickupRadius"/>. Read on every peer, since each one claims its own pickups.</summary>
@@ -230,7 +275,8 @@ public class Pawn : NetworkBehaviour
     private void Regenerate(float deltaTime)
     {
         int health = CurrentHealth.Value;
-        if (RegenPerSecond <= 0f || health <= 0 || Time.time - _lastDamagedAt < regenDelay)
+        float regenRate = (enableHealthRegen ? healthRegenPerSecond : 0f) + RegenPerSecond;
+        if (regenRate <= 0f || health <= 0 || Time.time - _lastDamagedAt < healthRegenDelay)
             return;
 
         if (health >= MaxHealth.Value)
@@ -239,7 +285,7 @@ public class Pawn : NetworkBehaviour
             return;
         }
 
-        _regenProgress += RegenPerSecond * deltaTime;
+        _regenProgress += regenRate * deltaTime;
         int whole = Mathf.FloorToInt(_regenProgress);
         if (whole <= 0)
             return;
@@ -309,6 +355,12 @@ public class Pawn : NetworkBehaviour
 
 
     // --------------------- OBJECT CREATION ---------------------
+
+    private void Awake()
+    {
+        if (holdPoint != null)
+            _holdPointRestLocalPosition = holdPoint.localPosition;
+    }
 
     public override void OnStartNetwork()
     {
@@ -425,6 +477,7 @@ public class Pawn : NetworkBehaviour
         // Pawns are pooled: don't carry knockback or movement into the next life.
         _pendingImpulse = Vector3.zero;
         ResetMovement();
+        ResetViewmodelLag();
         _ownerHeldSlot = Weapon.Slot.Primary;
         _ownerIsFiring = false;
         if (asServer)
@@ -501,6 +554,7 @@ public class Pawn : NetworkBehaviour
 
         Rotate(movementData);
         Move(movementData);
+        UpdateViewmodelLag(Time.deltaTime);
     }
 
     // --------------------- NETWORKED HEALTH PROCESSING ---------------------
@@ -825,9 +879,19 @@ public class Pawn : NetworkBehaviour
 
             // Spread this frame's yaw change evenly across sub-ticks so air-strafing stays smooth at any framerate.
             float tickYaw = ticks > 1 ? Mathf.LerpAngle(startYaw, targetYaw, (float)i / ticks) : targetYaw;
+            bool hadPreviousTick = _movement.HasPreviousYaw;
+            bool wasGrounded = _movement.IsGrounded;
             MovementProcessor.Tick(ref _movement, _body, in tickInput, in config, Quaternion.Euler(0f, tickYaw, 0f),
                 MoveSpeedMultiplier, _pendingImpulse, tick);
             _pendingImpulse = Vector3.zero;
+
+            if (hadPreviousTick && _isReceivingUserInput)
+            {
+                if (wasGrounded && !_movement.IsGrounded && _movement.Velocity.y > 0f)
+                    SetViewmodelVerticalTarget(-viewmodelJumpOffset);
+                else if (!wasGrounded && _movement.IsGrounded)
+                    SetViewmodelVerticalTarget(viewmodelLandOffset);
+            }
 
             _currentFeet = _body.Feet;
             _currentEyeHeight = _movement.EyeHeight;
@@ -885,5 +949,94 @@ public class Pawn : NetworkBehaviour
         _verticalRotation -= mouseY;
         _verticalRotation = Mathf.Clamp(_verticalRotation, -90f, 90f);
         cameraTransform.rotation = Quaternion.Euler(_verticalRotation, _horizontalRotation, 0f);
+    }
+
+
+    // --------------------- VIEWMODEL LAG -----------------------
+
+    /// <summary>
+    /// Half-Life 2's CBaseViewModel::CalcViewModelLag plus critically damped jump/land vertical nudges.
+    /// Pure translation on holdPoint, so weapon aim rotation is untouched.
+    /// </summary>
+    private void UpdateViewmodelLag(float dt)
+    {
+        if (!_isReceivingUserInput || holdPoint == null)
+            return;
+
+        Vector3 localOffset = Vector3.zero;
+
+        if (enableViewmodelLag)
+        {
+            Vector3 forward = cameraTransform.forward;
+            if (!_hasViewmodelLastFacing)
+            {
+                _viewmodelLastFacing = forward;
+                _hasViewmodelLastFacing = true;
+            }
+            else if (dt > 0f)
+            {
+                // Keep the lagged facing within maxLagAngle of forward so fast spins never lap it.
+                float maxRad = viewmodelMaxLagAngle * Mathf.Deg2Rad;
+                _viewmodelLastFacing = Vector3.RotateTowards(forward, _viewmodelLastFacing, maxRad, 0f).normalized;
+
+                Vector3 diff = forward - _viewmodelLastFacing;
+
+                float t = 1f - Mathf.Exp(-viewmodelLagSpeed * dt);
+                _viewmodelLastFacing = Vector3.Slerp(_viewmodelLastFacing, forward, t).normalized;
+
+                Vector3 worldOffset = -diff * viewmodelLagScale;
+                localOffset += Quaternion.Inverse(cameraTransform.rotation) * worldOffset;
+            }
+        }
+        else
+        {
+            _hasViewmodelLastFacing = false;
+        }
+
+        if (dt > 0f && viewmodelJumpLandSpeed > 0f)
+        {
+            // Faster critically damped attack toward the jump/land peak, smoother settle back to 0.
+            // Preserves both offset and velocity across target changes so bunny-hops never snap or cancel out.
+            float w = _viewmodelVerticalTarget != 0f ? viewmodelJumpLandSpeed * 3.5f : viewmodelJumpLandSpeed;
+            float d = _viewmodelVerticalOffset - _viewmodelVerticalTarget;
+            float e = Mathf.Exp(-w * dt);
+            float v = _viewmodelVerticalVelocity;
+            _viewmodelVerticalOffset = _viewmodelVerticalTarget + (d + (v + w * d) * dt) * e;
+            _viewmodelVerticalVelocity = (v - (v + w * d) * w * dt) * e;
+
+            if (_viewmodelVerticalTarget != 0f &&
+                Mathf.Sign(_viewmodelVerticalOffset) == Mathf.Sign(_viewmodelVerticalTarget) &&
+                Mathf.Abs(_viewmodelVerticalOffset) >= Mathf.Abs(_viewmodelVerticalTarget) * 0.95f)
+            {
+                _viewmodelVerticalTarget = 0f;
+            }
+        }
+        else if (viewmodelJumpLandSpeed <= 0f)
+        {
+            _viewmodelVerticalOffset = 0f;
+            _viewmodelVerticalVelocity = 0f;
+            _viewmodelVerticalTarget = 0f;
+        }
+
+        localOffset.y += _viewmodelVerticalOffset;
+        holdPoint.localPosition = _holdPointRestLocalPosition + localOffset;
+    }
+
+    private void SetViewmodelVerticalTarget(float targetOffset)
+    {
+        if (targetOffset == 0f || viewmodelJumpLandSpeed <= 0f)
+            return;
+
+        _viewmodelVerticalTarget = targetOffset;
+    }
+
+    private void ResetViewmodelLag()
+    {
+        _hasViewmodelLastFacing = false;
+        _viewmodelVerticalOffset = 0f;
+        _viewmodelVerticalVelocity = 0f;
+        _viewmodelVerticalTarget = 0f;
+        if (holdPoint != null)
+            holdPoint.localPosition = _holdPointRestLocalPosition;
     }
 }
