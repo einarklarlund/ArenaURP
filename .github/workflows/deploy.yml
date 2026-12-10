@@ -56,6 +56,17 @@ jobs:
           key: Library-WebGL-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}
           restore-keys: Library-WebGL-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}
 
+      # Stale *.pid files from a previous container's PID namespace (burst.pid, ilpp.pid) can collide with PIDs
+      # in the new container and cause Unity's startup cleanup to SIGKILL (exit 137) the Editor itself.
+      - name: Clean stale PID and lock files from cached Library
+        run: |
+          if [ -d Library ]; then
+            for f in Library/*.pid; do
+              [ -e "$f" ] && echo "Removing stale $f (pid=$(cat "$f"))" && rm -f "$f"
+            done
+            rm -f Library/*-lock Library/DataStore/*lock Library/EditorInstance.json
+          fi
+
       # Build the Unity Project
       - name: Unity Builder
         uses: game-ci/unity-builder@v4
