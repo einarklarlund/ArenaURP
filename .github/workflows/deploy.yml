@@ -68,6 +68,19 @@ jobs:
           # Sets the code optimization, which lives in Library rather than ProjectSettings (see BuildScripts).
           buildMethod: BuildScripts.BuildWebGLRelease
 
+      - name: Diagnose failure
+        if: failure()
+        run: |
+          echo "=== dmesg (tail) ==="
+          sudo dmesg -T | tail -n 60 || true
+          echo "=== memory ==="
+          free -h
+          echo "=== disk ==="
+          df -h
+          echo "=== Library ==="
+          ls -la Library/ || true
+          ls -la Library/DataStore/ | tail -n 20 || true
+
       # Deploy the 'build/WebGL/WebGL' folder to the 'gh-pages' branch
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v3
