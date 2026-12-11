@@ -20,7 +20,7 @@ jobs:
         uses: jlumbroso/free-disk-space@main
         with:
           # This frees up ~15-20GB by removing Android, .NET, and Haskell
-          tool-cache: true
+          preinstalled-runtimes: true
           android: true
           dotnet: true
           haskell: true
@@ -49,11 +49,11 @@ jobs:
 
       # Cache the Library folder to speed up future builds
       - name: Cache Library
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: Library
-          # Keyed by Editor version: a Library from another version is a full reimport anyway, and can break the build.
-          key: Library-WebGL-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}
+          # Keyed by Editor version + package lockfile so package changes save a refreshed cache while still restoring incrementally.
+          key: Library-WebGL-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
           restore-keys: Library-WebGL-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}
 
       # Stale *.pid files from a previous container's PID namespace (burst.pid, ilpp.pid) can collide with PIDs
@@ -78,19 +78,6 @@ jobs:
           targetPlatform: WebGL
           # Sets the code optimization, which lives in Library rather than ProjectSettings (see BuildScripts).
           buildMethod: BuildScripts.BuildWebGLRelease
-
-      - name: Diagnose failure
-        if: failure()
-        run: |
-          echo "=== dmesg (tail) ==="
-          sudo dmesg -T | tail -n 60 || true
-          echo "=== memory ==="
-          free -h
-          echo "=== disk ==="
-          df -h
-          echo "=== Library ==="
-          ls -la Library/ || true
-          ls -la Library/DataStore/ | tail -n 20 || true
 
       # Deploy the 'build/WebGL/WebGL' folder to the 'gh-pages' branch
       - name: Deploy to GitHub Pages

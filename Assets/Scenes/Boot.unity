@@ -646,7 +646,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::HostOptionsManager
   currentOptions:
-    Mode: 0
+    Mode: 1
     BotCount: 0
     RandomLevelSeed: 1
     LevelSeed: 0
