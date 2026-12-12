@@ -671,18 +671,6 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 1004745109591947973, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: m_IsActive
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 6829457431978908271, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: SceneId
-      value: 4154375646
-      objectReference: {fileID: 0}
-    - target: {fileID: 6829457431978908271, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: WasActiveDuringEdit
-      value: 1
-      objectReference: {fileID: 0}
     - target: {fileID: 7810952112853308401, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
       propertyPath: SceneId
       value: 4286529323
@@ -690,18 +678,6 @@ PrefabInstance:
     - target: {fileID: 7810952112853308401, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
       propertyPath: WasActiveDuringEdit
       value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 8273908882509083322, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: skipToMatch
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 8273908882509083322, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: spawnPoints.Array.size
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 8273908882509083322, guid: 8d8f6887f8cde42448949849b88ca701, type: 3}
-      propertyPath: nuclearThroneSpawnPoints.Array.size
-      value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

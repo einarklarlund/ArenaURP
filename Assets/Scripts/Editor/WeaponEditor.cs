@@ -3,7 +3,7 @@ using UnityEditor;
 /// <summary>
 /// Inspector for <see cref="Weapon"/> that shows conditional Devil Daggers feature fields only when their
 /// corresponding enable toggles (<see cref="Weapon.enableDevilDaggersAltFire"/>,
-/// <see cref="Weapon.enableDevilDaggersMaterialEffects"/>) are checked. Hidden fields keep their serialized values.
+/// <see cref="Weapon.enableDevilDaggersVfx"/>) are checked. Hidden fields keep their serialized values.
 /// A multi-selection with mixed values shows them all.
 /// </summary>
 [CustomEditor(typeof(Weapon))]
@@ -16,7 +16,7 @@ public class WeaponEditor : Editor
     private void OnEnable()
     {
         _enableDevilDaggersAltFire = serializedObject.FindProperty(nameof(Weapon.enableDevilDaggersAltFire));
-        _enableDevilDaggersMaterialEffects = serializedObject.FindProperty(nameof(Weapon.enableDevilDaggersMaterialEffects));
+        _enableDevilDaggersMaterialEffects = serializedObject.FindProperty(nameof(Weapon.enableDevilDaggersVfx));
     }
 
     public override void OnInspectorGUI()
@@ -53,6 +53,7 @@ public class WeaponEditor : Editor
         nameof(Weapon.altFireFixedSpreadAngle) => true,
         nameof(Weapon.altFirePickupRepelForce) => true,
         nameof(Weapon.altFireProjectilePrefab) => true,
+        nameof(Weapon.altFireChargeEffect) => true,
         _ => false,
     };
 

@@ -157,6 +157,9 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 128
   lifetime: 0.4
+  damageBonus: 0
+  speedMultiplier: 1
+  hasteOnHitDuration: 0
   meshRenderer: {fileID: 61803093793798684}
   damageEffects: {fileID: 49386767163621763, guid: 5111560525351445c97ad92e296d7ee7, type: 3}
   smokeEffects: {fileID: 7863935856051664987, guid: 4796a020c99e44ab6a370b1c55136db7, type: 3}
@@ -195,6 +198,33 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 26b716c41e9b56b4baafaf13a523ba2e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  _localLevelOfDetailCalculationType: 0
+  _useLevelOfDetail: 0
+  _useRootLevelOfDetail: 1
+  NetworkObserver: {fileID: 0}
+  _enablePrediction: 1
+  _predictionType: 1
+  _localReconcileCorrectionType: 0
+  _graphicalObject: {fileID: 5647601902210038451}
+  _detachGraphicalObject: 0
+  _enableStateForwarding: 0
+  _networkTransform: {fileID: 0}
+  _ownerInterpolation: 4
+  _ownerSmoothedProperties: 255
+  _adaptiveInterpolation: 6
+  _spectatorSmoothedProperties: 255
+  _spectatorInterpolation: 5
+  _enableTeleport: 0
+  _teleportThreshold: 1
+  <PrefabId>k__BackingField: 49
+  <SpawnableCollectionId>k__BackingField: 0
+  <AssetPathHash>k__BackingField: 15171627754011810190
+  SceneId: 0
+  SerializedTransformProperties:
+    Position: {x: 0, y: 0, z: 0}
+    Rotation: {x: 0, y: 0, z: 0, w: 1}
+    Scale: {x: 2, y: 2, z: 2}
+    IsValid: 1
   <IsNested>k__BackingField: 0
   WasActiveDuringEdit: 0
   WasActiveDuringEdit_Set1: 1
@@ -214,34 +244,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: -8584090168505967428
-  _localLevelOfDetailCalculationType: 0
-  _useLevelOfDetail: 0
-  _useRootLevelOfDetail: 1
-  NetworkObserver: {fileID: 0}
-  _enablePrediction: 1
-  _predictionType: 1
-  _localReconcileCorrectionType: 0
-  _graphicalObject: {fileID: 5647601902210038451}
-  _detachGraphicalObject: 0
-  _enableStateForwarding: 0
-  _networkTransform: {fileID: 0}
-  _ownerInterpolation: 4
-  _ownerSmoothedProperties: 255
-  _adaptiveInterpolation: 6
-  _spectatorSmoothedProperties: 255
-  _spectatorInterpolation: 5
-  _enableTeleport: 0
-  _teleportThreshold: 1
-  <PrefabId>k__BackingField: 51
-  <SpawnableCollectionId>k__BackingField: 0
-  <AssetPathHash>k__BackingField: 15171627754011810190
-  SceneId: 0
-  SerializedTransformProperties:
-    Position: {x: 0, y: 0, z: 0}
-    Rotation: {x: 0, y: 0, z: 0, w: 1}
-    Scale: {x: 2, y: 2, z: 2}
-    IsValid: 1
+  _initializedTimestamp: -8584044933603992558
 --- !u!114 &3292912973371145455
 MonoBehaviour:
   m_ObjectHideFlags: 0

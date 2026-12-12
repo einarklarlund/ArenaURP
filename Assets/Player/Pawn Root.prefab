@@ -155,6 +155,7 @@ MonoBehaviour:
   _teleportThreshold: 1
   _clientAuthoritative: 1
   _sendToOwner: 1
+  _useLevelOfDetail: 0
   _interval: 1
   _synchronizePosition: 0
   _positionSensitivity: 0.001
@@ -356,11 +357,13 @@ MonoBehaviour:
     MinGroundNormalY: 0.7
     AirAccelerate: 10
     AirSpeedCap: 30
+    AllowForwardBackAirStrafe: 1
     Gravity: 600
     JumpSpeed: 240
     JumpBufferTime: 0.1
     NonJumpVelocity: 140
     JumpForwardBoost: 1
+    AutoBunnyHop: 0
     HullWidth: 32
     StandHeight: 72
     CrouchHeight: 36
@@ -379,6 +382,14 @@ MonoBehaviour:
       m_Bits: 1
   characterControllerTransform: {fileID: 6715682311924083683}
   cameraTransform: {fileID: 8591372839943455703}
+  enableViewmodelLag: 1
+  viewmodelLagSpeed: 5
+  viewmodelMaxLagAngle: 30
+  viewmodelLagScale: 0.14
+  viewmodelJumpOffset: 0.04
+  viewmodelLandOffset: 0.04
+  viewmodelJumpLandSpeed: 12
+  dropExperienceOnDeath: 1
   experiencePickup: {fileID: 3788328176922819227, guid: ecc0ac6098b0a4035ba2c6ad2907476f, type: 3}
   experienceLaunchSpeed: 15
   basePickupRadius: 5
@@ -435,6 +446,7 @@ MonoBehaviour:
   _teleportThreshold: 1
   _clientAuthoritative: 1
   _sendToOwner: 1
+  _useLevelOfDetail: 0
   _interval: 1
   _synchronizePosition: 1
   _positionSensitivity: 0.001
@@ -465,6 +477,33 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 26b716c41e9b56b4baafaf13a523ba2e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  _localLevelOfDetailCalculationType: 0
+  _useLevelOfDetail: 0
+  _useRootLevelOfDetail: 1
+  NetworkObserver: {fileID: 0}
+  _enablePrediction: 0
+  _predictionType: 0
+  _localReconcileCorrectionType: 2
+  _graphicalObject: {fileID: 0}
+  _detachGraphicalObject: 0
+  _enableStateForwarding: 1
+  _networkTransform: {fileID: 0}
+  _ownerInterpolation: 1
+  _ownerSmoothedProperties: 255
+  _adaptiveInterpolation: 3
+  _spectatorSmoothedProperties: 255
+  _spectatorInterpolation: 2
+  _enableTeleport: 0
+  _teleportThreshold: 1
+  <PrefabId>k__BackingField: 34
+  <SpawnableCollectionId>k__BackingField: 0
+  <AssetPathHash>k__BackingField: 11106839490675672403
+  SceneId: 0
+  SerializedTransformProperties:
+    Position: {x: 0, y: -0, z: 0}
+    Rotation: {x: 0, y: 0, z: 0, w: 1}
+    Scale: {x: 1, y: 1, z: 1}
+    IsValid: 1
   <IsNested>k__BackingField: 0
   WasActiveDuringEdit: 0
   WasActiveDuringEdit_Set1: 1
@@ -485,34 +524,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: -8584072445558223218
-  _localLevelOfDetailCalculationType: 0
-  _useLevelOfDetail: 0
-  _useRootLevelOfDetail: 1
-  NetworkObserver: {fileID: 0}
-  _enablePrediction: 0
-  _predictionType: 0
-  _localReconcileCorrectionType: 2
-  _graphicalObject: {fileID: 0}
-  _detachGraphicalObject: 0
-  _enableStateForwarding: 1
-  _networkTransform: {fileID: 0}
-  _ownerInterpolation: 1
-  _ownerSmoothedProperties: 255
-  _adaptiveInterpolation: 3
-  _spectatorSmoothedProperties: 255
-  _spectatorInterpolation: 2
-  _enableTeleport: 0
-  _teleportThreshold: 1
-  <PrefabId>k__BackingField: 36
-  <SpawnableCollectionId>k__BackingField: 0
-  <AssetPathHash>k__BackingField: 11106839490675672403
-  SceneId: 0
-  SerializedTransformProperties:
-    Position: {x: 0, y: -0, z: 0}
-    Rotation: {x: 0, y: 0, z: 0, w: 1}
-    Scale: {x: 1, y: 1, z: 1}
-    IsValid: 1
+  _initializedTimestamp: -8584044933603992558
 --- !u!1 &4680480237612131196
 GameObject:
   m_ObjectHideFlags: 0

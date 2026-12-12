@@ -18,7 +18,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 2020105714796687385, guid: 1e080908070fd4c2f88339d02ea9b049, type: 3}
       propertyPath: <PrefabId>k__BackingField
-      value: 46
+      value: 11
       objectReference: {fileID: 0}
     - target: {fileID: 2020105714796687385, guid: 1e080908070fd4c2f88339d02ea9b049, type: 3}
       propertyPath: <AssetPathHash>k__BackingField

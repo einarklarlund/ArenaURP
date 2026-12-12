@@ -151,7 +151,7 @@ public class Projectile : NetworkBehaviour
 
         if(TimeManager.TimePassed(spawnTick) >= lifetime)
         {
-            Die(playDamageVfx: false);
+            Die(false, transform.position, Vector3.up);
             PlaySmokeVfx();
         }
     }
@@ -332,7 +332,7 @@ public class Projectile : NetworkBehaviour
         // from its own.
         if (otherDamage >= damage)
         {
-            Die(playDamageVfx: true);
+            Die(true, transform.position, -1 * transform.forward);
         }
         else
         {
@@ -342,14 +342,14 @@ public class Projectile : NetworkBehaviour
 
     private void TakeCollisionDamage(Vector3 hitPoint, Vector3 hitNormal)
     {
-        Die(playDamageVfx: true);
+        Die(playDamageVfx: true, hitPoint, hitNormal);
     }
 
     /// <summary>
     /// Kills the projectile: plays VFX, resolves its explosion, and despawns it on the server.
     /// </summary>
     /// <param name="playDamageVfx">False for deaths that aren't hits, such as running out of lifetime.</param>
-    private void Die(bool playDamageVfx)
+    private void Die(bool playDamageVfx, Vector3 hitPoint, Vector3 hitNormal)
     {
         // HandleCollisions can kill the projectile several times in a single FixedUpdate. Only the
         // first call does anything. IsSpawned covers the server, where a pooled despawn may reset
@@ -360,7 +360,7 @@ public class Projectile : NetworkBehaviour
         _isAlive = false;
 
         if (playDamageVfx)
-            PlayDamageVfx();
+            PlayDamageVfx(hitPoint, hitNormal);
 
         Explosion.Resolve(explosion, transform.position, Vector3.up, owningPawn, playVfx: IsClientStarted, bonusDamage: damageBonus);
 
@@ -372,15 +372,16 @@ public class Projectile : NetworkBehaviour
     // ------------------------------ VFX ------------------------------
 
 
-    private void PlayDamageVfx()
+    private void PlayDamageVfx(Vector3 hitPoint, Vector3 hitNormal)
     {
         // Only run VFX client-side
         if (IsServerStarted && !IsClientStarted)
             return;
 
         meshRenderer.enabled = false;
-        Quaternion rotation = Quaternion.LookRotation(Vector3.up);
-        Instantiate(damageEffects, transform.position, rotation);
+        Quaternion rotation = Quaternion.LookRotation(hitNormal);
+        Debug.DrawRay(hitPoint, hitNormal, Color.red, 10f);
+        Instantiate(damageEffects, hitPoint, rotation);
     }
 
     private void PlaySmokeVfx()

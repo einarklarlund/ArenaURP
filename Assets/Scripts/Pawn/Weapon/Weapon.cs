@@ -186,9 +186,9 @@ public class Weapon : NetworkBehaviour
     public float ragdollLaunchSpeed = 14f;
     public float ragdollRotationalLaunchSpeed = 20f;
 
-    [Header("Devil Daggers Material Effects")]
+    [Header("Devil Daggers VFX")]
     [Tooltip("When enabled, blends the weapon's _BlendWeights shader property across darkest, brightest, and brighter maps in response to firing.")]
-    public bool enableDevilDaggersMaterialEffects;
+    public bool enableDevilDaggersVfx;
 
     [Tooltip("Seconds to blend to the brightest texture when fire is pressed.")]
     [Min(0)]
@@ -209,6 +209,9 @@ public class Weapon : NetworkBehaviour
     [Tooltip("Optional renderer whose material receives _BlendWeights via MaterialPropertyBlock. When unset, applies to all renderers on the weapon.")]
     public Renderer materialEffectRenderer;
 
+    [Tooltip("Optional particle effect played while holding fire during the alt-fire tap window.")]
+    public ParticleSystem altFireChargeEffect;
+
     [Header("World")]
     [Tooltip("Simulates while the weapon is free. Not networked: every peer simulates its own copy.")]
     [SerializeField] private Rigidbody body;
@@ -226,6 +229,8 @@ public class Weapon : NetworkBehaviour
     private bool _altFireTapArmed; // tap window is active; releasing within altFireTapWindow fires the shotgun
     private bool _altFireConsumedThisHold; // tap window already elapsed during this hold; don't re-arm until released
     private float _altFirePressTime;
+    private bool _isAltFireChargeEffectPlaying;
+    private float _remoteAltFirePressTime;
     private int _currentAmmo; // ammo counts are client-authoritative for now
     private bool _isReloading;
     private NetworkPlayer _reloadingPlayer; // pays for the reload in progress
@@ -274,25 +279,39 @@ public class Weapon : NetworkBehaviour
         for (int i = 0; i < _renderers.Length; i++)
             _rendererDefaults[i] = _renderers[i].enabled;
         ResetMaterialBlend();
+        StopAltFireChargeEffect(clear: true);
         RefreshPhysics();
+        SetMuzzleFlashCollisionPlane();
     }
 
     private void Update()
     {
-        if (!enableDevilDaggersMaterialEffects)
-            return;
-
-        if (!IsOwner && Holder != null && !_isStowed)
+        if (!IsOwner && Holder != null && !_isStowed && (enableDevilDaggersVfx || enableDevilDaggersAltFire))
         {
             bool firing = Holder.IsFiring;
-            UpdateDevilDaggersMaterialState(
-                firing,
-                pressedThisFrame: firing && !_remoteWasFiring,
-                releasedThisFrame: !firing && _remoteWasFiring);
+            bool pressedThisFrame = firing && !_remoteWasFiring;
+            bool releasedThisFrame = !firing && _remoteWasFiring;
             _remoteWasFiring = firing;
+
+            if (enableDevilDaggersVfx)
+                UpdateDevilDaggersMaterialState(firing, pressedThisFrame, releasedThisFrame);
+
+            if (enableDevilDaggersAltFire)
+            {
+                if (pressedThisFrame)
+                    _remoteAltFirePressTime = Time.time;
+
+                bool isCharging = firing && Time.time - _remoteAltFirePressTime < altFireTapWindow;
+                SetAltFireChargeEffectPlaying(isCharging);
+            }
+        }
+        else if (!enableDevilDaggersAltFire && _isAltFireChargeEffectPlaying)
+        {
+            StopAltFireChargeEffect(clear: false);
         }
 
-        AdvanceMaterialBlend(Time.deltaTime);
+        if (enableDevilDaggersVfx)
+            AdvanceMaterialBlend(Time.deltaTime);
     }
 
     public override void OnStartNetwork()
@@ -372,6 +391,7 @@ public class Weapon : NetworkBehaviour
             _altFireConsumedThisHold = false;
             ResetDevilDaggersAnimator();
             ResetMaterialBlend();
+            StopAltFireChargeEffect(clear: true);
             if (_isReloading)
             {
                 // Nothing was paid yet; a late RefillAmmo event finds no player and leaves the clip empty.
@@ -409,6 +429,7 @@ public class Weapon : NetworkBehaviour
         Holder = null;
         ResetDevilDaggersAnimator();
         ResetMaterialBlend();
+        StopAltFireChargeEffect(clear: true);
         transform.SetParent(null, worldPositionStays: true);
         RefreshUpgrades();
         RefreshPhysics();
@@ -450,6 +471,7 @@ public class Weapon : NetworkBehaviour
         else if (previous != null)
         {
             // Free now, or held by a pawn that hasn't spawned here yet (it claims the weapon when it does).
+            StopAltFireChargeEffect(clear: true);
             transform.SetParent(null, worldPositionStays: true);
         }
 
@@ -523,7 +545,7 @@ public class Weapon : NetworkBehaviour
         if (!IsOwner)
             return;
 
-        if (enableDevilDaggersMaterialEffects)
+        if (enableDevilDaggersVfx)
             UpdateDevilDaggersMaterialState(held, pressedThisFrame, releasedThisFrame, canFire: Time.time >= _nextPullAt);
 
         // A burst keeps going after the button is released, and nothing else happens until it ends.
@@ -554,6 +576,7 @@ public class Weapon : NetworkBehaviour
                 {
                     FireDevilDaggersAltFire(pawnOwner);
                     UpdateDevilDaggersAnimator(isCharging: false, isPrimaryFiring: false);
+                    SetAltFireChargeEffectPlaying(false);
                     return;
                 }
             }
@@ -572,10 +595,16 @@ public class Weapon : NetworkBehaviour
             if (_altFireTapArmed)
             {
                 UpdateDevilDaggersAnimator(isCharging: true, isPrimaryFiring: false);
+                SetAltFireChargeEffectPlaying(true);
                 return;
             }
 
             UpdateDevilDaggersAnimator(isCharging: false, isPrimaryFiring: held && _altFireConsumedThisHold);
+            SetAltFireChargeEffectPlaying(false);
+        }
+        else if (_isAltFireChargeEffectPlaying)
+        {
+            StopAltFireChargeEffect(clear: false);
         }
 
         bool isAutomatic = fireMode is FireMode.Automatic or FireMode.BurstAutomatic;
@@ -597,6 +626,7 @@ public class Weapon : NetworkBehaviour
         _reloadingPlayer = null;
         ResetDevilDaggersAnimator();
         ResetMaterialBlend();
+        StopAltFireChargeEffect(clear: true);
     }
 
     private void TryPullTrigger(Pawn pawnOwner)
@@ -640,7 +670,7 @@ public class Weapon : NetworkBehaviour
     {
         FireVolley(pawnOwner, tick, projectilePrefab, projectilesPerShot, spreadAngle, fixedSpreadAngle);
 
-        if (enableDevilDaggersMaterialEffects)
+        if (enableDevilDaggersVfx)
         {
             if (_primaryShotFlashNext)
                 FlashMaterialToDarkest(BrighterWeights);
@@ -675,7 +705,7 @@ public class Weapon : NetworkBehaviour
         if (CanDriveDevilDaggersAnimator)
             animator.SetTrigger(AltFiredHash);
 
-        if (enableDevilDaggersMaterialEffects)
+        if (enableDevilDaggersVfx)
         {
             _materialState = MaterialFireState.Idle;
             FlashMaterialToDarkest(BrightestWeights);
@@ -821,6 +851,7 @@ public class Weapon : NetworkBehaviour
         _reloadingPlayer = null;
         ResetDevilDaggersAnimator();
         ResetMaterialBlend();
+        StopAltFireChargeEffect(clear: true);
     }
 
     /// <summary>
@@ -988,6 +1019,46 @@ public class Weapon : NetworkBehaviour
         animator.ResetTrigger(AltFiredHash);
     }
 
+    private void SetAltFireChargeEffectPlaying(bool playing)
+    {
+        if (!enableDevilDaggersAltFire)
+            playing = false;
+
+        if (altFireChargeEffect == null)
+        {
+            _isAltFireChargeEffectPlaying = false;
+            return;
+        }
+
+        if (playing)
+        {
+            if (!_isAltFireChargeEffectPlaying)
+            {
+                altFireChargeEffect.Play(withChildren: true);
+                _isAltFireChargeEffectPlaying = true;
+            }
+        }
+        else if (_isAltFireChargeEffectPlaying)
+        {
+            altFireChargeEffect.Stop(withChildren: true, ParticleSystemStopBehavior.StopEmitting);
+            _isAltFireChargeEffectPlaying = false;
+        }
+    }
+
+    private void StopAltFireChargeEffect(bool clear)
+    {
+        _isAltFireChargeEffectPlaying = false;
+        _remoteAltFirePressTime = 0f;
+
+        if (altFireChargeEffect == null)
+            return;
+
+        ParticleSystemStopBehavior behavior = clear
+            ? ParticleSystemStopBehavior.StopEmittingAndClear
+            : ParticleSystemStopBehavior.StopEmitting;
+        altFireChargeEffect.Stop(withChildren: true, behavior);
+    }
+
     private void UpdateDevilDaggersMaterialState(bool held, bool pressedThisFrame, bool releasedThisFrame, bool canFire = true)
     {
         if (releasedThisFrame || (!held && _materialState != MaterialFireState.Idle))
@@ -1104,7 +1175,7 @@ public class Weapon : NetworkBehaviour
         _materialTargetWeights = DarkestWeights;
         _materialBlendElapsed = 0f;
 
-        if (enableDevilDaggersMaterialEffects)
+        if (enableDevilDaggersVfx)
             ApplyMaterialWeights(DarkestWeights);
     }
 
@@ -1133,5 +1204,19 @@ public class Weapon : NetworkBehaviour
             _materialBlock.SetVector(BlendWeightsId, weights);
             r.SetPropertyBlock(_materialBlock);
         }
+    }
+
+    private void SetMuzzleFlashCollisionPlane()
+    {
+        if (!enableDevilDaggersVfx)
+        {
+            return;
+        }
+
+        Transform stage = GameObject.FindWithTag("Stage").transform;
+        ParticleSystem.CollisionModule collision = muzzleFlash.collision;
+        collision.enabled = true;
+        collision.type = ParticleSystemCollisionType.Planes;
+        collision.SetPlane(0, stage);
     }
 }

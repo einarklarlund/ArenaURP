@@ -92,10 +92,7 @@ MonoBehaviour:
   defaultMode: 0
   nuclearThronePawnPrefab: {fileID: 7121626455967874014, guid: 4163e66ff070a4d4396209fb4709e9a2, type: 3}
   nuclearThroneBotPawnPrefab: {fileID: 7718353176031296458, guid: 72028ba560df64c94ad5075a1b37ed4d, type: 3}
-  nuclearThroneSpawnPoints:
-  - {fileID: 962107430633237434}
-  - {fileID: 849793349847830004}
-  - {fileID: 6281423592381786758}
+  nuclearThroneSpawnPoints: []
   nuclearThroneRespawnTime: 15
   devilDaggersArena: {fileID: 1004745109591947973}
   devilDaggersPawnPrefab: {fileID: 5503358725016182007, guid: 5a645b2c64f6b46fe8f42a932524add8, type: 3}
@@ -108,7 +105,7 @@ MonoBehaviour:
   endMatchCountdown: 20
   matchDuration: 600
   killsToWin: 5
-  skipToMatch: 0
+  skipToMatch: 1
 --- !u!114 &7810952112853308401
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -139,7 +136,7 @@ MonoBehaviour:
   _spectatorInterpolation: 2
   _enableTeleport: 0
   _teleportThreshold: 1
-  <PrefabId>k__BackingField: 25
+  <PrefabId>k__BackingField: 56
   <SpawnableCollectionId>k__BackingField: 0
   <AssetPathHash>k__BackingField: 16552953450372832488
   SceneId: 0
@@ -156,7 +153,11 @@ MonoBehaviour:
   <PredictedOwner>k__BackingField: {fileID: 0}
   NetworkBehaviours:
   - {fileID: 8273908882509083322}
-  - {fileID: 0}
+  - {fileID: 6568500469211825346}
+  - {fileID: 8141144086800092800}
+  - {fileID: 3041985307591424551}
+  - {fileID: 9062784185417845322}
+  - {fileID: 6179534683381425489}
   InitializedParentNetworkBehaviour: {fileID: 0}
   InitializedNestedNetworkObjects: []
   RuntimeParentNetworkBehaviour: {fileID: 0}
@@ -167,7 +168,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: -8584090168505967428
+  _initializedTimestamp: -8584044933603992558
 --- !u!114 &6568500469211825346
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -180,9 +181,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f3740ffb192e54700a7818e84de2e6fd, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LevelSync
-  _componentIndexCache: 255
+  _componentIndexCache: 1
   _addedNetworkObject: {fileID: 7810952112853308401}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 7810952112853308401}
   generateLevels: 1
   registry: {fileID: 11400000, guid: a0835440c720a42418765e9b9f02609f, type: 2}
   seedsToTry: 8
@@ -201,9 +202,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5d22f785993c34d6cb9d755dc54200e0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChestDirector
-  _componentIndexCache: 255
+  _componentIndexCache: 2
   _addedNetworkObject: {fileID: 7810952112853308401}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 7810952112853308401}
   supplyChest: {fileID: 1715398858032444453, guid: 1b93745fd0de14e72ac4cbe4bc0d48ae, type: 3}
   weaponChest: {fileID: 2689747271933664494, guid: d1d0190fa2db64e5ab3407b4ffdc097b, type: 3}
   supplyChestsPerPlayer: 1
@@ -235,9 +236,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d652c90dd7c1e4d378c740f49057be04, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ExperienceCapsuleDirector
-  _componentIndexCache: 255
+  _componentIndexCache: 3
   _addedNetworkObject: {fileID: 7810952112853308401}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 7810952112853308401}
   experienceCapsule: {fileID: 8510675762870702266, guid: e0231f7297dec46a5963069ab5ad18fe, type: 3}
   capsulesPerPlayer: 1
   retryDelay: {x: 1, y: 4}
@@ -266,9 +267,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8e0e0dedd2077486e886537aecebcbe7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PickupDirector
-  _componentIndexCache: 255
+  _componentIndexCache: 4
   _addedNetworkObject: {fileID: 7810952112853308401}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 7810952112853308401}
   settings: {fileID: 11400000, guid: dc43df6b5a4694304bd5cd1054a73272, type: 2}
 --- !u!114 &6179534683381425489
 MonoBehaviour:
@@ -282,9 +283,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c38c34cdc651e4f3e9225f86ad3ead8e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TowerDirector
-  _componentIndexCache: 255
+  _componentIndexCache: 5
   _addedNetworkObject: {fileID: 7810952112853308401}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 7810952112853308401}
   towerPrefab: {fileID: 7419383131108913147, guid: 281ec6ca4ae05420c92dc012fb9a8ab8, type: 3}
   spawnPoints:
   - {fileID: 6729327288108528961}
@@ -437,7 +438,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 406948502979711719, guid: 7a7def0f9b399473aa01e5421ee26f0c, type: 3}
       propertyPath: m_IsActive
-      value: 0
+      value: 1
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

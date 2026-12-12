@@ -25,8 +25,24 @@ PrefabInstance:
       value: 1.2
       objectReference: {fileID: 0}
     - target: {fileID: -339553929967437806, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
+      propertyPath: <PrefabId>k__BackingField
+      value: 61
+      objectReference: {fileID: 0}
+    - target: {fileID: -339553929967437806, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
       propertyPath: <AssetPathHash>k__BackingField
       value: 18088549408748981667
+      objectReference: {fileID: 0}
+    - target: {fileID: -339553929967437806, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
+      propertyPath: SerializedTransformProperties.Scale.x
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: -339553929967437806, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
+      propertyPath: SerializedTransformProperties.Scale.y
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: -339553929967437806, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
+      propertyPath: SerializedTransformProperties.Scale.z
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 5204570706634878648, guid: 6096ce0c0b76446cab60528bb6dc375f, type: 3}
       propertyPath: m_Name
