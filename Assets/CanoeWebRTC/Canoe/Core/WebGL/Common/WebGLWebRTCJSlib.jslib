@@ -29,6 +29,7 @@ const Connection = class {
       // or pre-connect teardown so host, client, and signal-server views correlate by sessionToken.
       this.diagStartedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
       this.diagEvents = [];
+      this.diagSessionToken = null;
       this.everConnected = false;
       this.diagEmitted = false;
       Connection.fetchBuildInfoOnce();
@@ -128,12 +129,18 @@ const Connection = class {
     }
 
     emitDiagnostics(jsonString) {
-       if (this.connectionID === -1) {
-          if (typeof ConnectionDiagnostics_Client !== "function") return;
-          ConnectionDiagnostics_Client(jsonString);
-       } else {
-          if (typeof ConnectionDiagnostics_Server !== "function") return;
-          ConnectionDiagnostics_Server(this.connectionID, jsonString);
+       if (!TelemetryUrl || typeof fetch !== "function") return;
+       try {
+          fetch(TelemetryUrl, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+             body: jsonString,
+             keepalive: true
+          }).catch(function (err) {
+             console.warn("[WebRTC Diag] Failed to upload report:", err);
+          });
+       } catch (e) {
+          console.warn("[WebRTC Diag] Failed to initiate report upload:", e);
        }
     }
 
@@ -152,6 +159,7 @@ const Connection = class {
 
        const buildPayload = function (statsObj) {
           return {
+             sessionToken: self.diagSessionToken || null,
              role: self.connectionID === -1 ? "client" : "host",
              outcome: outcome,
              durationMs: Math.round(now - self.diagStartedAt),
@@ -433,6 +441,20 @@ const Connection = class {
 
 
  let IceServers = []; 
+ let TelemetryUrl = "";
+
+ function SetTelemetryUrl(url) {
+    TelemetryUrl = UTF8ToString(url) || "";
+ }
+
+ function SetDiagnosticSessionToken(connectionID, token) {
+    const tokenString = UTF8ToString(token) || null;
+    if (connectionID === -1) {
+       if (ClientConnection) ClientConnection.diagSessionToken = tokenString;
+    } else if (RemoteConnections[connectionID]) {
+       RemoteConnections[connectionID].diagSessionToken = tokenString;
+    }
+ }
 
  function RegisterICEServers(iceServers) {
    const iceServersString = UTF8ToString(iceServers);
@@ -618,24 +640,6 @@ function RegisterServerCallbacks(
     FilterLocalConnections = filterLocalConnections;
     OnlyAllowRelay = onlyAllowRelay;
  }
-
-function RegisterClientDiagnosticsCallback(connectionDiagnosticsCallback_Client) {
-    var unity_connectionDiagnosticsCallback_Client = {{{ makeDynCall('vi', 'connectionDiagnosticsCallback_Client') }}};
-    ConnectionDiagnostics_Client = function (jsonString) {
-       let ptr = stringToNewUTF8(jsonString);
-       unity_connectionDiagnosticsCallback_Client(ptr);
-       _free(ptr);
-    };
-}
-
-function RegisterServerDiagnosticsCallback(connectionDiagnosticsCallback_Server) {
-    var unity_connectionDiagnosticsCallback_Server = {{{ makeDynCall('vii', 'connectionDiagnosticsCallback_Server') }}};
-    ConnectionDiagnostics_Server = function (connectionID, jsonString) {
-       let ptr = stringToNewUTF8(jsonString);
-       unity_connectionDiagnosticsCallback_Server(connectionID, ptr);
-       _free(ptr);
-    };
-}
 
 
 
@@ -1358,11 +1362,12 @@ const WebGLWebRTCLib = {
    $RemoteConnections: RemoteConnections,
    $MemoryManager: MemoryManager,
    $IceServers: IceServers,
+   $TelemetryUrl: TelemetryUrl,
    RegisterICEServers,
+   SetTelemetryUrl,
+   SetDiagnosticSessionToken,
    RegisterClientCallbacks,
    RegisterServerCallbacks,
-   RegisterClientDiagnosticsCallback,
-   RegisterServerDiagnosticsCallback,
    CreateClientConnection,
    CreateRemoteConnection,
    CloseClientConnection,
@@ -1387,4 +1392,5 @@ autoAddDeps(WebGLWebRTCLib, "$ClientConnection");
 autoAddDeps(WebGLWebRTCLib, "$RemoteConnections");
 autoAddDeps(WebGLWebRTCLib, "$MemoryManager");
 autoAddDeps(WebGLWebRTCLib, "$IceServers");
+autoAddDeps(WebGLWebRTCLib, "$TelemetryUrl");
 mergeInto(LibraryManager.library, WebGLWebRTCLib);

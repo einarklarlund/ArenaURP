@@ -77,13 +77,6 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
             CanoeWebRTC.RaiseLocalIceCandidate(connectionID, candidate ?? TrickledICE.EndOfCandidates);
         }
 
-        [MonoPInvokeCallback(typeof(Action<int, string>))]
-        private static void OnConnectionDiagnostics(int connectionID, string reportJson)
-        {
-            if (!string.IsNullOrEmpty(reportJson))
-                CanoeWebRTC.RaiseConnectionDiagnostics(connectionID, reportJson);
-        }
-
 
         public int nextConnID = 0;
 
@@ -125,7 +118,6 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 (CanoeWebRTC._filterLocalConnections ? 1 : 0),
                 (CanoeWebRTC._onlyAllowRelay ? 1 : 0)
             );
-            WebGLWebRTC.InitializeServerDiagnosticsCallback(OnConnectionDiagnostics);
 
 
 

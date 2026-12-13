@@ -12,6 +12,7 @@ public class SignalManager : MonoBehaviour
     public static SignalManager Instance { get; private set; }
 
     [SerializeField] private string SignalAddress;
+    [SerializeField] private string TelemetryUrl;
     [SerializeField] private bool copyCreatedRoomCodeToClipboard = false; //only works in standalone / editor
     [SerializeField] private string roomCode = "";
 
@@ -30,8 +31,6 @@ public class SignalManager : MonoBehaviour
     private const byte ping = 0x07;
     private const byte trickleToClient = 0x08; //host->client candidate; [tok] outbound, int32 connectionId inbound
     private const byte trickleToHost = 0x09;   //client->host candidate; [tok] outbound, int32 connectionId inbound
-    private const byte reportDiagnostics = 0x0A; //peer->server WebRTC diagnostic JSON; [tok] utf8-json
-    private const int maxDiagnosticReportBytes = 48 * 1024;
 
     private static SimpleWebClient client;
 
@@ -61,12 +60,6 @@ public class SignalManager : MonoBehaviour
 
     /// <summary>Live routes by connection id; <see cref="clientRouteID"/> is our own client connection.</summary>
     private readonly Dictionary<int, TrickleRoute> trickleRoutes = new Dictionary<int, TrickleRoute>();
-
-    /// <summary>
-    /// Session tokens kept past <see cref="trickleRoutes"/> retirement so failure diagnostics emitted
-    /// 15-40s after gathering completes can still be correlated with the server-side session trace.
-    /// </summary>
-    private readonly Dictionary<int, string> diagnosticSessionTokens = new Dictionary<int, string>();
 
     /// <summary>
     /// Host side: the token from a join notify, held under the joining client's signal id until
@@ -101,9 +94,27 @@ public class SignalManager : MonoBehaviour
         //The transport gathers candidates; we address and relay them. It raises this without
         //knowing anything about sessions or opcodes.
         CanoeWebRTC.OnLocalIceCandidate += HandleLocalIceCandidate;
-        CanoeWebRTC.OnConnectionDiagnostics += HandleConnectionDiagnostics;
+        CanoeWebRTC.SetTelemetryUrl(ResolveTelemetryUrl());
 
         StartSignalClient();
+    }
+
+    private string ResolveTelemetryUrl()
+    {
+        if (!string.IsNullOrEmpty(TelemetryUrl))
+            return TelemetryUrl;
+
+        if (!Uri.TryCreate(SignalAddress, UriKind.Absolute, out Uri signalUri))
+            return "";
+
+        string scheme = signalUri.Scheme == "wss" ? "https" : "http";
+        // Local dev runs signal-server on :9001 and telemetry-server on :3001;
+        // production terminates both behind Nginx on standard 443.
+        if (signalUri.IsLoopback && signalUri.Port == 9001)
+            return $"{scheme}://{signalUri.Host}:3001/telemetry/webrtc";
+
+        string portPart = signalUri.IsDefaultPort ? "" : $":{signalUri.Port}";
+        return $"{scheme}://{signalUri.Host}{portPart}/telemetry/webrtc";
     }
 
     public void StartSignalClient()
@@ -144,7 +155,6 @@ public class SignalManager : MonoBehaviour
         client.Disconnect();
         roomCode = "";
         trickleRoutes.Clear();
-        diagnosticSessionTokens.Clear();
         pendingSessionTokens.Clear();
         StartSignalClient();
     }
@@ -152,7 +162,6 @@ public class SignalManager : MonoBehaviour
     private void OnDestroy()
     {
         CanoeWebRTC.OnLocalIceCandidate -= HandleLocalIceCandidate;
-        CanoeWebRTC.OnConnectionDiagnostics -= HandleConnectionDiagnostics;
 
         client.Disconnect();
         client = null;
@@ -207,7 +216,7 @@ public class SignalManager : MonoBehaviour
         //Filed before the offer is created, not after: creating it sets the local description,
         //which starts gathering, so candidates can appear while we are still awaiting it.
         trickleRoutes[connectionID] = new TrickleRoute { sessionToken = sessionToken };
-        diagnosticSessionTokens[connectionID] = sessionToken;
+        CanoeWebRTC.SetDiagnosticSessionToken(connectionID, sessionToken);
 
         OfferAnswer offerResult = await CanoeWebRTC.CreateOfferForClient(connectionID);
 
@@ -378,33 +387,6 @@ public class SignalManager : MonoBehaviour
             trickleRoutes.Remove(connectionID);
     }
 
-    private void HandleConnectionDiagnostics(int connectionID, string reportJson)
-    {
-        if (!diagnosticSessionTokens.TryGetValue(connectionID, out string sessionToken))
-            return;
-
-        diagnosticSessionTokens.Remove(connectionID);
-
-        if (client == null || client.ConnectionState != ClientState.Connected || string.IsNullOrEmpty(reportJson))
-            return;
-
-        byte[] payloadBytes = Encoding.UTF8.GetBytes(reportJson);
-        if (payloadBytes.Length > maxDiagnosticReportBytes)
-        {
-            Debug.LogWarning($"<color=cyan>[Signal]</color> Diagnostic report ({payloadBytes.Length} bytes) exceeds limit; skipping upload.");
-            return;
-        }
-
-        int tokenLength = SessionToken.ByteLength(sessionToken);
-        byte[] message = new byte[sizeof(byte) + tokenLength + payloadBytes.Length];
-        message[0] = reportDiagnostics;
-        int offset = sizeof(byte) + SessionToken.Write(sessionToken, message, sizeof(byte));
-        Array.Copy(payloadBytes, 0, message, offset, payloadBytes.Length);
-
-        client.Send(new ArraySegment<byte>(message));
-        Debug.Log($"<color=cyan>[Signal]</color> Uploaded WebRTC diagnostic report for session {sessionToken} ({payloadBytes.Length} bytes).");
-    }
-
     //`0x08|0x09 [tok] candidate...` - no target player id, the token is the whole route. The
     //candidate is the remainder of the buffer, so the segment must be exactly the message: a
     //pooled buffer's slack would be read as trailing garbage on the candidate.
@@ -492,7 +474,7 @@ public class SignalManager : MonoBehaviour
                     {
                         sessionToken = joinSessionToken,
                     };
-                    diagnosticSessionTokens[clientRouteID] = joinSessionToken;
+                    CanoeWebRTC.SetDiagnosticSessionToken(clientRouteID, joinSessionToken);
 
                     OnRoomJoined?.Invoke(true);
                     Debug.Log("<color=cyan>[Signal]</color> Join Code Valid, waiting for offer from host.");

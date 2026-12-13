@@ -407,16 +407,25 @@ namespace FishNet.Transporting.CanoeWebRTC
         }
 
         /// <summary>
-        /// Fired with a compact JSON diagnostic snapshot (lifecycle events + distilled getStats)
-        /// when a peer connection fails or is torn down before reaching connected.
-        /// <c>connectionId</c> is <see cref="ClientConnectionID"/> (-1) for our client connection,
-        /// or the host-assigned client id for an inbound peer.
+        /// Sets the HTTPS endpoint where WebGL peer connections POST diagnostic snapshots on
+        /// failure or pre-connect teardown (independent of the signaling WebSocket).
         /// </summary>
-        public static Action<int, string> OnConnectionDiagnostics;
-
-        internal static void RaiseConnectionDiagnostics(int connectionId, string reportJson)
+        public static void SetTelemetryUrl(string url)
         {
-            OnConnectionDiagnostics?.Invoke(connectionId, reportJson);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebGLWebRTC._SetTelemetryUrl(url ?? "");
+#endif
+        }
+
+        /// <summary>
+        /// Attaches the signaling session token to a peer connection so any diagnostic report it
+        /// uploads can be correlated with the other peer and the signal-server trace.
+        /// </summary>
+        public static void SetDiagnosticSessionToken(int connectionId, string sessionToken)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebGLWebRTC._SetDiagnosticSessionToken(connectionId, sessionToken ?? "");
+#endif
         }
 
         /// <summary>
