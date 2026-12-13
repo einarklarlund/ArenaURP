@@ -35,6 +35,17 @@ const Connection = class {
       Connection.fetchBuildInfoOnce();
     }
 
+    static readQueryFlag(name) {
+       if (typeof window === "undefined" || !window.location || !window.location.search) return null;
+       try {
+          const val = new URLSearchParams(window.location.search).get(name);
+          if (val === null) return null;
+          return val === "1" || val.toLowerCase() === "true";
+       } catch (e) {
+          return null;
+       }
+    }
+
     static fetchBuildInfoOnce() {
        if (Connection._buildInfoFetched) return;
        Connection._buildInfoFetched = true;
@@ -557,8 +568,10 @@ function RegisterClientCallbacks(
          }
     }
 
-    FilterLocalConnections = filterLocalConnections;
-    OnlyAllowRelay = onlyAllowRelay;
+    const filterOverride = Connection.readQueryFlag("filterLocal");
+    const relayOverride = Connection.readQueryFlag("onlyRelay");
+    FilterLocalConnections = filterOverride !== null ? (filterOverride ? 1 : 0) : filterLocalConnections;
+    OnlyAllowRelay = relayOverride !== null ? (relayOverride ? 1 : 0) : onlyAllowRelay;
 
  }
 
@@ -637,8 +650,10 @@ function RegisterServerCallbacks(
          }
     }
 
-    FilterLocalConnections = filterLocalConnections;
-    OnlyAllowRelay = onlyAllowRelay;
+    const filterOverride = Connection.readQueryFlag("filterLocal");
+    const relayOverride = Connection.readQueryFlag("onlyRelay");
+    FilterLocalConnections = filterOverride !== null ? (filterOverride ? 1 : 0) : filterLocalConnections;
+    OnlyAllowRelay = relayOverride !== null ? (relayOverride ? 1 : 0) : onlyAllowRelay;
  }
 
 
