@@ -407,6 +407,19 @@ namespace FishNet.Transporting.CanoeWebRTC
         }
 
         /// <summary>
+        /// Fired with a compact JSON diagnostic snapshot (lifecycle events + distilled getStats)
+        /// when a peer connection fails or is torn down before reaching connected.
+        /// <c>connectionId</c> is <see cref="ClientConnectionID"/> (-1) for our client connection,
+        /// or the host-assigned client id for an inbound peer.
+        /// </summary>
+        public static Action<int, string> OnConnectionDiagnostics;
+
+        internal static void RaiseConnectionDiagnostics(int connectionId, string reportJson)
+        {
+            OnConnectionDiagnostics?.Invoke(connectionId, reportJson);
+        }
+
+        /// <summary>
         /// A candidate the host trickled to us. We are the client, so there is exactly one peer
         /// connection it can belong to and the connection id the server stamped is redundant.
         /// </summary>

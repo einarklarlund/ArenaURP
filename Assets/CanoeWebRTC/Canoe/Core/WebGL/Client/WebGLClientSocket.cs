@@ -55,6 +55,13 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
             CanoeWebRTC.RaiseLocalIceCandidate(-1, candidate ?? TrickledICE.EndOfCandidates);
         }
 
+        [MonoPInvokeCallback(typeof(Action<string>))]
+        private static void OnConnectionDiagnostics(string reportJson)
+        {
+            if (!string.IsNullOrEmpty(reportJson))
+                CanoeWebRTC.RaiseConnectionDiagnostics(CanoeWebRTC.ClientConnectionID, reportJson);
+        }
+
         [MonoPInvokeCallback(typeof(Action<IntPtr, int>))]
         private static void OnUnreliableMessageReceived(IntPtr dataPtr, int dataSize)
         {
@@ -108,6 +115,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
                 (CanoeWebRTC._filterLocalConnections ? 1 : 0),
                 (CanoeWebRTC._onlyAllowRelay ? 1 : 0)
             );
+            WebGLWebRTC.InitializeClientDiagnosticsCallback(OnConnectionDiagnostics);
 
             WebGLWebRTC.CreateClient();
 

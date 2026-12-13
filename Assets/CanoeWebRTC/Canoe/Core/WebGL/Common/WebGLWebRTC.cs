@@ -96,6 +96,12 @@ namespace FishNet.Transporting.CanoeWebRTC
         [DllImport("__Internal")]
         private static extern void AddRemoteCandidateToServer(int connectionID, string candidate);
 
+        [DllImport("__Internal")]
+        private static extern void RegisterClientDiagnosticsCallback(Action<string> connectionDiagnosticsCallback_Client);
+
+        [DllImport("__Internal")]
+        private static extern void RegisterServerDiagnosticsCallback(Action<int, string> connectionDiagnosticsCallback_Server);
+
 
         public static void _RegisterICEServers(string iceServersJSON) => RegisterICEServers(iceServersJSON);
 
@@ -179,6 +185,10 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         /// <summary>A candidate one of our clients trickled to us; an empty string is end-of-candidates.</summary>
         public static void _AddRemoteCandidateToServer(int connectionID, string candidate) => AddRemoteCandidateToServer(connectionID, candidate);
+
+        public static void InitializeClientDiagnosticsCallback(Action<string> callback) => RegisterClientDiagnosticsCallback(callback);
+
+        public static void InitializeServerDiagnosticsCallback(Action<int, string> callback) => RegisterServerDiagnosticsCallback(callback);
     }
 }
 #endif
