@@ -110,6 +110,8 @@ InitTestScene*.unity*
 */node_modules
 */package-lock.json
 */package.json
+Tools/WebRTCTest/node_modules/
+Tools/WebRTCTest/artifacts/
 
 # Scene recovery files
 */_Recovery*
