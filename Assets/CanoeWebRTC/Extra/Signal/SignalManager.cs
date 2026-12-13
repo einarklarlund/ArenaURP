@@ -19,6 +19,9 @@ public class SignalManager : MonoBehaviour
     public static Action<string> OnRoomCreated;
     public static Action<bool> OnRoomJoined;
     public static Action<ClientState> OnClientStateChanged;
+    /// <summary>Fired only once the signaling WebSocket is genuinely open.</summary>
+    public static Action OnSignalConnected;
+    public static bool IsSignalConnected { get; private set; }
     public ClientState ClientState => client.ConnectionState;
 
     private const byte createRoom = 0x01; //responded to directly with the room code
@@ -84,6 +87,9 @@ public class SignalManager : MonoBehaviour
             string overridden = Environment.GetEnvironmentVariable(EditorSignalAddressVariable);
             SignalAddress = string.IsNullOrEmpty(overridden) ? DefaultEditorSignalAddress : overridden;
         }
+#if UNITY_WEBGL && !UNITY_EDITOR
+        ApplyWebGLUrlOverrides();
+#endif
         if (Instance != null)
         {
             Debug.LogError("Tried to set singleton instance of SignalManager, but it was already set");
@@ -117,25 +123,51 @@ public class SignalManager : MonoBehaviour
         return $"{scheme}://{signalUri.Host}{portPart}/telemetry/webrtc";
     }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private void ApplyWebGLUrlOverrides()
+    {
+        string url = Application.absoluteURL;
+        if (UrlQuery.TryGet(url, "signal", out string signalOverride)
+            && Uri.TryCreate(signalOverride, UriKind.Absolute, out Uri sUri)
+            && (sUri.Scheme == "ws" || sUri.Scheme == "wss"))
+        {
+            SignalAddress = signalOverride;
+            Debug.Log($"<color=cyan>[Signal]</color> Using URL-overridden signal address: {SignalAddress}");
+        }
+
+        if (UrlQuery.TryGet(url, "telemetry", out string telemetryOverride)
+            && Uri.TryCreate(telemetryOverride, UriKind.Absolute, out Uri tUri)
+            && (tUri.Scheme == "http" || tUri.Scheme == "https"))
+        {
+            TelemetryUrl = telemetryOverride;
+        }
+    }
+#endif
+
     public void StartSignalClient()
     {
+        IsSignalConnected = false;
         OnClientStateChanged?.Invoke(ClientState.Connected);
         var tcpConfig = new TcpConfig(noDelay: false, sendTimeout: 120000, receiveTimeout: 120000);
         client = SimpleWebClient.Create(ushort.MaxValue, 5000, tcpConfig);
 
         client.onConnect += () =>
         {
+            IsSignalConnected = true;
             Debug.Log($"<color=cyan>[Signal]</color> Connected to signaling server.");
             OnClientStateChanged?.Invoke(ClientState.Connected);
+            OnSignalConnected?.Invoke();
         };
         client.onDisconnect += () =>
         {
+            IsSignalConnected = false;
             Debug.Log($"<color=cyan>[Signal]</color> Disconnected.");
             OnClientStateChanged?.Invoke(ClientState.NotConnected);
         };
         client.onData += HandleReceivedData;
         client.onError += (exception) =>
         {
+            IsSignalConnected = false;
             Debug.Log($"<color=cyan>[Signal]</color> Error:{exception}");
             OnClientStateChanged?.Invoke(ClientState.NotConnected);
         };
@@ -152,6 +184,7 @@ public class SignalManager : MonoBehaviour
     {
         // Disconnecting does not raise the old client's events: they fire from its message queue,
         // which is never processed again once `client` points at the new one.
+        IsSignalConnected = false;
         client.Disconnect();
         roomCode = "";
         trickleRoutes.Clear();
@@ -161,6 +194,7 @@ public class SignalManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        IsSignalConnected = false;
         CanoeWebRTC.OnLocalIceCandidate -= HandleLocalIceCandidate;
 
         client.Disconnect();

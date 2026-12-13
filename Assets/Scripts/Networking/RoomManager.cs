@@ -13,6 +13,10 @@ public class RoomManager : MonoBehaviour
     /// is set does a stopped client mean the join <em>failed</em> rather than the player leaving.
     /// </summary>
     private bool joinInFlight;
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private bool pendingAutoHost;
+    private string pendingAutoJoinCode;
+#endif
 
     private void Start()
     {
@@ -20,6 +24,9 @@ public class RoomManager : MonoBehaviour
         SignalManager.OnRoomJoined += HandleRoomJoined;
         InstanceFinder.ClientManager.OnClientConnectionState += PublishClientConnectionState;
         Instance = this;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        InitWebGLAutoAction();
+#endif
     }
 
     private void OnDestroy()
@@ -36,7 +43,46 @@ public class RoomManager : MonoBehaviour
         SignalManager.OnRoomCreated -= HandleRoomCreated;
         SignalManager.OnRoomJoined -= HandleRoomJoined;
         SignalManager.OnClientStateChanged -= HandleSignalClientState;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        SignalManager.OnSignalConnected -= HandleSignalConnectedForAutoAction;
+#endif
     }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private void InitWebGLAutoAction()
+    {
+        string url = Application.absoluteURL;
+        pendingAutoHost = UrlQuery.GetFlag(url, "autoHost");
+        if (!pendingAutoHost && UrlQuery.TryGet(url, "autoJoin", out string code) && !string.IsNullOrWhiteSpace(code))
+            pendingAutoJoinCode = code.Trim().ToUpperInvariant();
+
+        if (!pendingAutoHost && string.IsNullOrEmpty(pendingAutoJoinCode))
+            return;
+
+        if (SignalManager.IsSignalConnected)
+            HandleSignalConnectedForAutoAction();
+        else
+            SignalManager.OnSignalConnected += HandleSignalConnectedForAutoAction;
+    }
+
+    private void HandleSignalConnectedForAutoAction()
+    {
+        SignalManager.OnSignalConnected -= HandleSignalConnectedForAutoAction;
+        if (pendingAutoHost)
+        {
+            pendingAutoHost = false;
+            Debug.Log("[RoomManager] Auto-hosting room from URL query (?autoHost=1).");
+            CreateRoom();
+        }
+        else if (!string.IsNullOrEmpty(pendingAutoJoinCode))
+        {
+            string code = pendingAutoJoinCode;
+            pendingAutoJoinCode = null;
+            Debug.Log($"[RoomManager] Auto-joining room {code} from URL query (?autoJoin=).");
+            JoinRoom(code);
+        }
+    }
+#endif
 
     public void CreateRoom()
     {
