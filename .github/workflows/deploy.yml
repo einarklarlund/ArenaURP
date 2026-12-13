@@ -4,6 +4,17 @@ on:
   push:
     branches:
       - main  # Trigger on every push to the main branch
+  workflow_dispatch:
+    inputs:
+      clear_cache:
+        description: 'Skip restoring the cached Unity Library folder (clean build)'
+        type: boolean
+        default: false
+
+# Prevent back-to-back pushes from stacking 20-minute builds or racing on gh-pages.
+concurrency:
+  group: deploy-webgl-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write    # Allows pushing to the gh-pages branch
@@ -49,6 +60,7 @@ jobs:
 
       # Cache the Library folder to speed up future builds
       - name: Cache Library
+        if: ${{ inputs.clear_cache != true }}
         uses: actions/cache@v4
         with:
           path: Library
@@ -78,6 +90,18 @@ jobs:
           targetPlatform: WebGL
           # Sets the code optimization, which lives in Library rather than ProjectSettings (see BuildScripts).
           buildMethod: BuildScripts.BuildWebGLRelease
+
+      # Stamp build metadata so live clients (and future diag reports) can verify which commit is deployed
+      - name: Write build-info.json
+        run: |
+          cat <<EOF > build/WebGL/WebGL/build-info.json
+          {
+            "sha": "${{ github.sha }}",
+            "ref": "${{ github.ref_name }}",
+            "run_id": "${{ github.run_id }}",
+            "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
 
       # Deploy the 'build/WebGL/WebGL' folder to the 'gh-pages' branch
       - name: Deploy to GitHub Pages
