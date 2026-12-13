@@ -452,7 +452,9 @@ const Connection = class {
 
 
  let IceServers = []; 
- let TelemetryUrl = "";
+ // Must be null (not ""): Emscripten emits string $Symbol values verbatim as raw JS source,
+ // so "" compiles into `var TelemetryUrl = ;` and breaks webgl.framework.js parsing.
+ let TelemetryUrl = null;
 
  function SetTelemetryUrl(url) {
     TelemetryUrl = UTF8ToString(url) || "";
