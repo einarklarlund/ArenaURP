@@ -28,8 +28,11 @@ const Connection = class {
       // Always-on lightweight diagnostics ring buffer, flushed with getStats() on failure
       // or pre-connect teardown so host, client, and signal-server views correlate by sessionToken.
       this.diagStartedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+      this.diagStartedAtWallMs = Date.now();
       this.diagEvents = [];
       this.diagSessionToken = null;
+      this.lastConnectingStats = null;
+      this.statsPollTimer = null;
       this.everConnected = false;
       this.diagEmitted = false;
       Connection.fetchBuildInfoOnce();
@@ -71,6 +74,46 @@ const Connection = class {
        this.diagEvents.push(entry);
     }
 
+    static classifyAddress(address) {
+       if (!address) return null;
+       if (address.endsWith(".local")) return "mdns";
+       if (address.indexOf(":") !== -1) return "ipv6";
+       if (Connection.isIPv4(address)) return "ipv4";
+       return "other";
+    }
+
+    static summarizeLocalCandidate(candidate, kept) {
+       return {
+          kept: kept,
+          type: candidate.type || null,
+          protocol: candidate.protocol || null,
+          family: Connection.classifyAddress(candidate.address),
+          port: candidate.port || null,
+          relatedPort: candidate.relatedPort !== undefined ? candidate.relatedPort : null,
+          foundation: candidate.foundation || null,
+          url: candidate.url || null
+       };
+    }
+
+    static summarizeCandidateLine(candidateStr) {
+       if (Connection.isEndOfCandidates(candidateStr)) {
+          return { endOfCandidates: true };
+       }
+       const parts = candidateStr.trim().split(/\s+/);
+       const protocol = parts[2] ? parts[2].toLowerCase() : null;
+       const address = parts[4] || null;
+       const portNum = parts[5] ? Number(parts[5]) : NaN;
+       const typIndex = parts.indexOf("typ");
+       const type = (typIndex >= 0 && parts[typIndex + 1]) ? parts[typIndex + 1] : null;
+       return {
+          endOfCandidates: false,
+          type: type,
+          protocol: protocol,
+          family: Connection.classifyAddress(address),
+          port: isFinite(portNum) ? portNum : null
+       };
+    }
+
     static distillStats(report) {
        const out = {
           localCandidates: [],
@@ -87,8 +130,12 @@ const Connection = class {
                 id: s.id,
                 type: s.candidateType,
                 protocol: s.protocol,
+                relayProtocol: s.relayProtocol || null,
                 address: s.address || s.ip || "",
                 port: s.port,
+                foundation: s.foundation || null,
+                relatedAddress: s.relatedAddress || null,
+                relatedPort: s.relatedPort !== undefined ? s.relatedPort : null,
                 url: s.url || null,
                 networkType: s.networkType || null
              });
@@ -98,7 +145,9 @@ const Connection = class {
                 type: s.candidateType,
                 protocol: s.protocol,
                 address: s.address || s.ip || "",
-                port: s.port
+                port: s.port,
+                foundation: s.foundation || null,
+                relatedPort: s.relatedPort !== undefined ? s.relatedPort : null
              });
           } else if (s.type === "candidate-pair") {
              out.candidatePairs.push({
@@ -155,7 +204,253 @@ const Connection = class {
        }
     }
 
+    snapshotConnectingStats() {
+       const pc = this.peerConnection;
+       if (!pc || typeof pc.getStats !== "function" || this.everConnected || this.diagEmitted) return;
+       const self = this;
+       try {
+          pc.getStats().then(function (report) {
+             if (self.everConnected || self.diagEmitted) return;
+             const distilled = Connection.distillStats(report);
+             if (distilled.candidatePairs.length > 0 || !self.lastConnectingStats) {
+                self.lastConnectingStats = distilled;
+             }
+          }).catch(function () {});
+       } catch (e) {}
+    }
+
+    startConnectingStatsPoll() {
+       if (this.statsPollTimer !== null || this.everConnected || this.diagEmitted) return;
+       const self = this;
+       this.snapshotConnectingStats();
+       this.statsPollTimer = setInterval(function () {
+          if (self.everConnected || self.diagEmitted || self.closing) {
+             self.stopConnectingStatsPoll();
+             return;
+          }
+          self.snapshotConnectingStats();
+       }, 3000);
+    }
+
+    stopConnectingStatsPoll() {
+       if (this.statsPollTimer !== null) {
+          clearInterval(this.statsPollTimer);
+          this.statsPollTimer = null;
+       }
+    }
+
+    static analyzeTurnFallback(stats, prePruneStats, onlyAllowRelay) {
+       if (!stats) return null;
+
+       const localById = {};
+       const remoteById = {};
+       const addCands = function (src) {
+          if (!src) return;
+          for (let i = 0; i < (src.localCandidates || []).length; i++) {
+             localById[src.localCandidates[i].id] = src.localCandidates[i];
+          }
+          for (let i = 0; i < (src.remoteCandidates || []).length; i++) {
+             remoteById[src.remoteCandidates[i].id] = src.remoteCandidates[i];
+          }
+       };
+       addCands(prePruneStats);
+       addCands(stats);
+
+       const pairs = stats.candidatePairs || [];
+       let selected = null;
+       const selectedId = (stats.transports && stats.transports[0]) ? stats.transports[0].selectedCandidatePairId : null;
+       if (selectedId) {
+          for (let i = 0; i < pairs.length; i++) {
+             if (pairs[i].id === selectedId) { selected = pairs[i]; break; }
+          }
+       }
+       if (!selected) {
+          for (let i = 0; i < pairs.length; i++) {
+             if (pairs[i].nominated && pairs[i].state === "succeeded") { selected = pairs[i]; break; }
+          }
+       }
+       if (!selected) {
+          for (let i = 0; i < pairs.length; i++) {
+             if (pairs[i].state === "succeeded") { selected = pairs[i]; break; }
+          }
+       }
+       if (!selected) return null;
+
+       const localCand = localById[selected.localCandidateId] || null;
+       const remoteCand = remoteById[selected.remoteCandidateId] || null;
+       const isRelay = (localCand && localCand.type === "relay") || (remoteCand && remoteCand.type === "relay");
+       if (!isRelay) return null;
+
+       const uniqueIpv4Srflx = function (candMap) {
+          const ports = [];
+          const addrs = [];
+          for (const id in candMap) {
+             const c = candMap[id];
+             if (c && c.type === "srflx" && Connection.isIPv4(c.address)) {
+                if (ports.indexOf(c.port) === -1) ports.push(c.port);
+                if (addrs.indexOf(c.address) === -1) addrs.push(c.address);
+             }
+          }
+          return { ports: ports, addrs: addrs };
+       };
+
+       const localSrflx = uniqueIpv4Srflx(localById);
+       const remoteSrflx = uniqueIpv4Srflx(remoteById);
+       let samePublicIpv4 = false;
+       for (let i = 0; i < localSrflx.addrs.length; i++) {
+          if (remoteSrflx.addrs.indexOf(localSrflx.addrs[i]) !== -1) {
+             samePublicIpv4 = true;
+             break;
+          }
+       }
+
+       // Merge direct (non-relay) candidate pairs from prePruneStats + final stats so pruned attempts are preserved.
+       const directById = {};
+       const collectDirect = function (src) {
+          if (!src || !src.candidatePairs) return;
+          for (let i = 0; i < src.candidatePairs.length; i++) {
+             const p = src.candidatePairs[i];
+             const lc = localById[p.localCandidateId] || null;
+             const rc = remoteById[p.remoteCandidateId] || null;
+             if ((lc && lc.type === "relay") || (rc && rc.type === "relay")) continue;
+             directById[p.id] = {
+                id: p.id,
+                localType: lc ? lc.type : null,
+                localFamily: lc ? Connection.classifyAddress(lc.address) : null,
+                remoteType: rc ? rc.type : null,
+                remoteFamily: rc ? Connection.classifyAddress(rc.address) : null,
+                state: p.state,
+                requestsSent: p.requestsSent || 0,
+                requestsReceived: p.requestsReceived || 0,
+                responsesReceived: p.responsesReceived || 0
+             };
+          }
+       };
+       collectDirect(prePruneStats);
+       collectDirect(stats);
+
+       const directPairs = [];
+       for (const id in directById) directPairs.push(directById[id]);
+
+       const reasons = [];
+       if (onlyAllowRelay) reasons.push("only_allow_relay_forced");
+       if (localCand && (localCand.relayProtocol === "tcp" || localCand.relayProtocol === "tls")) {
+          reasons.push("udp_blocked_to_turn");
+       }
+       if (localSrflx.ports.length >= 2) reasons.push("local_symmetric_nat");
+       if (remoteSrflx.ports.length >= 2) reasons.push("remote_symmetric_nat");
+       if (!onlyAllowRelay && localSrflx.ports.length === 0) reasons.push("no_local_srflx_gathered");
+       if (samePublicIpv4) {
+          const hostWorked = directPairs.some(function (p) { return p.localType === "host" && p.remoteType === "host" && p.responsesReceived > 0; });
+          if (!hostWorked) reasons.push("same_lan_mdns_or_no_hairpin");
+       }
+
+       const hasOneWayDrop = directPairs.some(function (p) {
+          return p.requestsSent > 0 && p.requestsReceived > 0 && p.responsesReceived === 0;
+       });
+       const hasNoInbound = directPairs.some(function (p) {
+          return p.requestsSent > 0 && p.requestsReceived === 0 && p.responsesReceived === 0;
+       });
+       if (hasOneWayDrop) reasons.push("one_way_direct_udp_drop");
+       else if (hasNoInbound && !samePublicIpv4) reasons.push("direct_hole_punch_failed");
+
+       if (reasons.length === 0) reasons.push("relay_won_ice_race_or_unknown");
+
+       return {
+          selectedPairId: selected.id,
+          localType: localCand ? localCand.type : null,
+          localProtocol: localCand ? localCand.protocol : null,
+          localRelayProtocol: localCand ? (localCand.relayProtocol || null) : null,
+          remoteType: remoteCand ? remoteCand.type : null,
+          remoteProtocol: remoteCand ? remoteCand.protocol : null,
+          rttMs: (selected.currentRoundTripTime !== null && selected.currentRoundTripTime !== undefined)
+             ? Math.round(selected.currentRoundTripTime * 1000) : null,
+          localSrflxPorts: localSrflx.ports,
+          remoteSrflxPorts: remoteSrflx.ports,
+          samePublicIpv4: samePublicIpv4,
+          directPairsAttempted: directPairs,
+          likelyReasons: reasons
+       };
+    }
+
+    buildDiagnosticPayload(outcome, statsObj, prePruneObj, extra) {
+       const pc = this.peerConnection;
+       const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+       const payload = {
+          sessionToken: this.diagSessionToken || null,
+          role: this.connectionID === -1 ? "client" : "host",
+          outcome: outcome,
+          startedAt: new Date(this.diagStartedAtWallMs).toISOString(),
+          startedAtMs: this.diagStartedAtWallMs,
+          durationMs: Math.round(now - this.diagStartedAt),
+          userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+          build: Connection._buildInfo || null,
+          filterLocalConnections: FilterLocalConnections === 1,
+          onlyAllowRelay: OnlyAllowRelay === 1,
+          iceServers: IceServers.map(function (s) { return s.urls; }),
+          finalStates: pc ? {
+             signalingState: pc.signalingState,
+             iceGatheringState: pc.iceGatheringState,
+             iceConnectionState: pc.iceConnectionState,
+             connectionState: pc.connectionState
+          } : null,
+          events: this.diagEvents,
+          stats: statsObj,
+          prePruneStats: prePruneObj || null
+       };
+       if (extra) {
+          for (const k in extra) {
+             if (extra[k] !== undefined) payload[k] = extra[k];
+          }
+       }
+       return payload;
+    }
+
+    publishDiagnosticPayload(payload) {
+       if (typeof window !== "undefined") {
+          window.__lastWebRTCDiag = payload;
+          if (!window.copyLastWebRTCDiag) {
+             window.copyLastWebRTCDiag = function () {
+                const text = JSON.stringify(window.__lastWebRTCDiag, null, 2);
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                   return navigator.clipboard.writeText(text);
+                }
+                return text;
+             };
+          }
+       }
+       this.emitDiagnostics(JSON.stringify(payload));
+    }
+
+    checkAndEmitRelayDiagnostics() {
+       const savedPrePrune = this.lastConnectingStats;
+       this.lastConnectingStats = null;
+       const pc = this.peerConnection;
+       if (!pc || typeof pc.getStats !== "function" || this.diagEmitted) return;
+
+       const self = this;
+       try {
+          pc.getStats().then(function (report) {
+             if (self.diagEmitted) return;
+             const distilled = Connection.distillStats(report);
+             const turnSummary = Connection.analyzeTurnFallback(distilled, savedPrePrune, OnlyAllowRelay === 1);
+             if (!turnSummary) return;
+
+             self.diagEmitted = true;
+             const payload = self.buildDiagnosticPayload("connected_via_relay", distilled, savedPrePrune, {
+                turnSummary: turnSummary
+             });
+             self.publishDiagnosticPayload(payload);
+          }).catch(function (err) {
+             console.warn("[WebRTC Diag] Failed to check relay fallback:", err);
+          });
+       } catch (e) {
+          console.warn("[WebRTC Diag] Failed to inspect connected stats:", e);
+       }
+    }
+
     captureAndEmitDiagnostics(outcome, closeAfter) {
+       this.stopConnectingStatsPoll();
        if (this.diagEmitted) {
           if (closeAfter && this.peerConnection) {
              try { this.peerConnection.close(); } catch (e) {}
@@ -166,29 +461,7 @@ const Connection = class {
 
        const self = this;
        const pc = this.peerConnection;
-       const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
-
-       const buildPayload = function (statsObj) {
-          return {
-             sessionToken: self.diagSessionToken || null,
-             role: self.connectionID === -1 ? "client" : "host",
-             outcome: outcome,
-             durationMs: Math.round(now - self.diagStartedAt),
-             userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
-             build: Connection._buildInfo || null,
-             filterLocalConnections: FilterLocalConnections === 1,
-             onlyAllowRelay: OnlyAllowRelay === 1,
-             iceServers: IceServers.map(function (s) { return s.urls; }),
-             finalStates: pc ? {
-                signalingState: pc.signalingState,
-                iceGatheringState: pc.iceGatheringState,
-                iceConnectionState: pc.iceConnectionState,
-                connectionState: pc.connectionState
-             } : null,
-             events: self.diagEvents,
-             stats: statsObj
-          };
-       };
+       const savedPrePrune = this.lastConnectingStats;
 
        const statsPromise = (pc && typeof pc.getStats === "function")
           ? Promise.race([
@@ -199,20 +472,8 @@ const Connection = class {
 
        return statsPromise.then(function (distilled) {
           try {
-             const payload = buildPayload(distilled);
-             if (typeof window !== "undefined") {
-                window.__lastWebRTCDiag = payload;
-                if (!window.copyLastWebRTCDiag) {
-                   window.copyLastWebRTCDiag = function () {
-                      const text = JSON.stringify(window.__lastWebRTCDiag, null, 2);
-                      if (navigator.clipboard && navigator.clipboard.writeText) {
-                         return navigator.clipboard.writeText(text);
-                      }
-                      return text;
-                   };
-                }
-             }
-             self.emitDiagnostics(JSON.stringify(payload));
+             const payload = self.buildDiagnosticPayload(outcome, distilled, savedPrePrune, null);
+             self.publishDiagnosticPayload(payload);
           } catch (e) {
              console.warn("[WebRTC Diag] Failed to emit diagnostics:", e);
           }
@@ -288,7 +549,7 @@ const Connection = class {
        if (this.closing || this.peerConnection === null) return;
 
        if (!this.remoteDescriptionSet) {
-          this.recordDiag("remote_candidate_buffered", { endOfCandidates: Connection.isEndOfCandidates(candidate) });
+          this.recordDiag("remote_candidate_buffered", Connection.summarizeCandidateLine(candidate));
           if (Connection.isEndOfCandidates(candidate)) {
              this.endOfCandidatesBuffered = true;
           } else {
@@ -330,7 +591,7 @@ const Connection = class {
        // the named m-line. Unlike Unity.WebRTC the browser accepts it, so the marker is a real
        // signal here rather than something to log and drop.
        const isEnd = Connection.isEndOfCandidates(candidate);
-       this.recordDiag("remote_candidate_apply", { endOfCandidates: isEnd, len: isEnd ? 0 : candidate.length });
+       this.recordDiag("remote_candidate_apply", Connection.summarizeCandidateLine(candidate));
 
        const init = isEnd
           ? { candidate: "", sdpMid: "0", sdpMLineIndex: 0 }
@@ -489,6 +750,16 @@ const Connection = class {
 
            return null; 
        }).filter(server => server !== null);
+   }
+
+   if (typeof window !== "undefined" && window.location && window.location.search) {
+       try {
+           const stunOverride = new URLSearchParams(window.location.search).get("stun");
+           if (stunOverride) {
+               const parsed = stunOverride.split(",").map(s => s.trim()).filter(Boolean).map(u => ({ urls: u }));
+               if (parsed.length > 0) IceServers = parsed;
+           }
+       } catch (e) {}
    }
 
 };
@@ -785,18 +1056,18 @@ function CreateClientConnection() {
       const candidate = event.candidate;
 
       if (!Connection.shouldTrickle(candidate)) {
-         newConn.recordDiag("local_candidate", { kept: false, type: candidate.type || null, protocol: candidate.protocol || null, port: candidate.port || null });
+         newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, false));
          console.log(`Ignored local ICE candidate: ${candidate.candidate}`);
          return;
       }
 
-      newConn.recordDiag("local_candidate", { kept: true, type: candidate.type || null, protocol: candidate.protocol || null, port: candidate.port || null, isMdns: !!(candidate.address && candidate.address.endsWith(".local")) });
+      newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, true));
       console.log(`New local ICE candidate: ${candidate.candidate}`);
       newConn.emitLocalCandidate(candidate.candidate);
    };
 
    newConn.peerConnection.onicecandidateerror = function (event) {
-      newConn.recordDiag("ice_candidate_error", { url: event.url || null, errorCode: event.errorCode || null, errorText: event.errorText || null, port: event.port || null });
+      newConn.recordDiag("ice_candidate_error", { url: event.url || null, address: event.address || null, errorCode: event.errorCode || null, errorText: event.errorText || null, port: event.port || null });
    };
 
    newConn.peerConnection.onsignalingstatechange = function () {
@@ -806,6 +1077,9 @@ function CreateClientConnection() {
    newConn.peerConnection.oniceconnectionstatechange = function () {
       const state = newConn.peerConnection.iceConnectionState;
       newConn.recordDiag("ice_connection_state", { state: state });
+      if (state === 'checking') newConn.startConnectingStatsPoll();
+      else if (state === 'disconnected') newConn.snapshotConnectingStats();
+      else if (state === 'connected' || state === 'completed') newConn.stopConnectingStatsPoll();
       console.log(`CLIENT -- ICE Connection State changed to: ${state}`);
    };
 
@@ -824,8 +1098,10 @@ function CreateClientConnection() {
       newConn.recordDiag("connection_state", { state: state });
       console.log(`Peer Connection State changed to: ${state}`);
 
-      if (state === 'connected') {
+      if (state === 'connected' && !newConn.everConnected) {
          newConn.everConnected = true;
+         newConn.stopConnectingStatsPoll();
+         newConn.checkAndEmitRelayDiagnostics();
       }
 
       // Only 'failed' is terminal, so it tears down at once. 'disconnected' is transient - ICE
@@ -965,18 +1241,18 @@ function CreateRemoteConnection(connectionID) {
       const candidate = event.candidate;
 
       if (!Connection.shouldTrickle(candidate)) {
-         newConn.recordDiag("local_candidate", { kept: false, type: candidate.type || null, protocol: candidate.protocol || null, port: candidate.port || null });
+         newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, false));
          console.log(`ON SERVER -- Ignored ICE candidate for remote connection: ${candidate.candidate}`);
          return;
       }
 
-      newConn.recordDiag("local_candidate", { kept: true, type: candidate.type || null, protocol: candidate.protocol || null, port: candidate.port || null, isMdns: !!(candidate.address && candidate.address.endsWith(".local")) });
+      newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, true));
       console.log(`ON SERVER -- New ICE candidate for remote connection: ${candidate.candidate}`);
       newConn.emitLocalCandidate(candidate.candidate);
    };
 
    newConn.peerConnection.onicecandidateerror = function (event) {
-      newConn.recordDiag("ice_candidate_error", { url: event.url || null, errorCode: event.errorCode || null, errorText: event.errorText || null, port: event.port || null });
+      newConn.recordDiag("ice_candidate_error", { url: event.url || null, address: event.address || null, errorCode: event.errorCode || null, errorText: event.errorText || null, port: event.port || null });
    };
 
    newConn.peerConnection.onsignalingstatechange = function () {
@@ -986,6 +1262,9 @@ function CreateRemoteConnection(connectionID) {
    newConn.peerConnection.oniceconnectionstatechange = function () {
       const state = newConn.peerConnection.iceConnectionState;
       newConn.recordDiag("ice_connection_state", { state: state });
+      if (state === 'checking') newConn.startConnectingStatsPoll();
+      else if (state === 'disconnected') newConn.snapshotConnectingStats();
+      else if (state === 'connected' || state === 'completed') newConn.stopConnectingStatsPoll();
       console.log(`SERVER -- ICE Connection State changed to: ${state}`);
       //wont do anything here since below should handle
    };
@@ -1005,8 +1284,10 @@ function CreateRemoteConnection(connectionID) {
       newConn.recordDiag("connection_state", { state: state });
       //console.log(`Peer Connection State changed to: ${state}`);
 
-      if (state === 'connected') {
+      if (state === 'connected' && !newConn.everConnected) {
          newConn.everConnected = true;
+         newConn.stopConnectingStatsPoll();
+         newConn.checkAndEmitRelayDiagnostics();
       }
 
       // Only 'failed' is terminal, so it tears down at once. 'disconnected' is transient - ICE
@@ -1039,6 +1320,7 @@ function CloseClientConnection() {
       const conn = ClientConnection;
       ClientConnection = null;
       conn.closing = true;
+      conn.stopConnectingStatsPoll();
       if (!conn.everConnected && !conn.diagEmitted) {
          conn.captureAndEmitDiagnostics("closed_before_connect", true);
       } else {
@@ -1070,6 +1352,7 @@ function CloseRemoteConnection(connectionID) {
       RemoteConnections[connectionID] = null;
       delete RemoteConnections[connectionID];
       conn.closing = true;
+      conn.stopConnectingStatsPoll();
       if (!conn.everConnected && !conn.diagEmitted) {
          conn.captureAndEmitDiagnostics("closed_before_connect", true);
       } else {
