@@ -91,9 +91,11 @@ jobs:
           # Sets the code optimization, which lives in Library rather than ProjectSettings (see BuildScripts).
           buildMethod: BuildScripts.BuildWebGLRelease
 
-      # Stamp build metadata so live clients (and future diag reports) can verify which commit is deployed
+      # Stamp build metadata so live clients (and future diag reports) can verify which commit is deployed.
+      # game-ci/unity-builder runs as root inside Docker, so reclaim ownership before writing into build/WebGL/WebGL.
       - name: Write build-info.json
         run: |
+          sudo chown -R "$(id -u):$(id -g)" build/WebGL/WebGL
           cat <<EOF > build/WebGL/WebGL/build-info.json
           {
             "sha": "${{ github.sha }}",
