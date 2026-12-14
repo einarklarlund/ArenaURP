@@ -37,8 +37,12 @@ namespace FishNet.Transporting.CanoeWebRTC
         /// </summary>
         public readonly InboundCandidateQueue inboundCandidates = new InboundCandidateQueue();
 
-        /// <summary>Guards the end-of-candidates marker so it is emitted exactly once per connection.</summary>
+        /// <summary>Guards the end-of-candidates marker so it is emitted once per ICE generation.</summary>
         private bool _endOfCandidatesEmitted;
+        private bool _hasHandledOffer;
+        private bool _everConnected;
+        private int _iceRestartCount;
+        private bool _iceRestartInFlight;
 
         public ClientSocket _clientSocket;
         public ServerSocket _serverSocket;
@@ -200,11 +204,17 @@ namespace FishNet.Transporting.CanoeWebRTC
             {
                 InstanceFinder.NetworkManager.Log($"{debugHeader} Peer Connection State changed to: <b><i><color=#DDA0DD>{state}</color></i></b>");
 
-                //Only `Failed` is terminal, so it tears down at once. `Disconnected` is transient -
-                //ICE routinely recovers from it on its own - so it is deliberately left alone
-                //(ADR 0012). Recovery from `Failed` is a full rejoin; restartIce is not built.
-                if (state == RTCPeerConnectionState.Failed)
+                if (state == RTCPeerConnectionState.Connected)
                 {
+                    _everConnected = true;
+                    _iceRestartInFlight = false;
+                    _iceRestartCount = 0;
+                }
+                else if (state == RTCPeerConnectionState.Failed)
+                {
+                    if (!closing && ConnectionID != -1 && TryRequestIceRestart("connection_failed"))
+                        return;
+
                     if (!closing)
                         RemoteChannelsClosed();
                 }
@@ -231,6 +241,42 @@ namespace FishNet.Transporting.CanoeWebRTC
                 RemoteChannelsClosed();
         }
 
+
+        public bool TryRequestIceRestart(string reason)
+        {
+            if (closing || ConnectionID == -1 || localConnection == null)
+                return false;
+            if (CanoeWebRTC._maxIceRestarts <= 0 || _iceRestartCount >= CanoeWebRTC._maxIceRestarts || _iceRestartInFlight)
+                return false;
+            if (localConnection.SignalingState != RTCSignalingState.Stable)
+                return false;
+
+            _iceRestartCount++;
+            _iceRestartInFlight = true;
+            InstanceFinder.NetworkManager.Log($"{debugHeader} Requesting ICE restart #{_iceRestartCount} for connection {ConnectionID} ({reason}).");
+            CanoeWebRTC.RaiseIceRestartRequested(ConnectionID);
+            return true;
+        }
+
+        public void PrepareForIceRestartOffer()
+        {
+            _endOfCandidatesEmitted = false;
+            inboundCandidates.Reset();
+        }
+
+        public void PrepareForRemoteOffer()
+        {
+            bool isRenegotiation = _hasHandledOffer;
+            _hasHandledOffer = true;
+            _endOfCandidatesEmitted = false;
+            if (isRenegotiation)
+                inboundCandidates.Reset();
+        }
+
+        public void MarkIceRestartNegotiationFinished()
+        {
+            _iceRestartInFlight = false;
+        }
 
         //ICE candidates - outbound
 

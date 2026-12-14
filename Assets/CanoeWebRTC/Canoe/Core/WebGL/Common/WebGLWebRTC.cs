@@ -40,8 +40,11 @@ namespace FishNet.Transporting.CanoeWebRTC
             Action<int, IntPtr, int> unreliableMessageReceivedCallback_Server,
             Action<int, string> createOfferCallback,
             Action<int, string> localIceCandidateCallback_Server,
+            Action<int> iceRestartRequestedCallback_Server,
             int filterLocalConnections,
-            int onlyAllowRelay
+            int onlyAllowRelay,
+            int maxIceRestarts,
+            int iceRestartDelayMs
         );
 
 
@@ -82,7 +85,7 @@ namespace FishNet.Transporting.CanoeWebRTC
         private static extern void SendReliable_ToAllClients(IntPtr dataPtr, int size);
 
         [DllImport("__Internal")]
-        private static extern void CreateOffer(int connectionID);
+        private static extern void CreateOffer(int connectionID, int iceRestart);
 
         [DllImport("__Internal")]
         private static extern void HandleAnswer(int connectionID, string answer);
@@ -134,8 +137,11 @@ namespace FishNet.Transporting.CanoeWebRTC
         Action<int, IntPtr, int> unreliableMessageReceivedCallback_Server,
         Action<int, string> createOfferCallback,
         Action<int, string> localIceCandidateCallback_Server,
+        Action<int> iceRestartRequestedCallback_Server,
         int filterLocalConnections,
-        int onlyAllowRelay)
+        int onlyAllowRelay,
+        int maxIceRestarts,
+        int iceRestartDelayMs)
         {
             RegisterServerCallbacks(
                 remoteChannelClosedCallback_Server,
@@ -144,8 +150,11 @@ namespace FishNet.Transporting.CanoeWebRTC
                 unreliableMessageReceivedCallback_Server,
                 createOfferCallback,
                 localIceCandidateCallback_Server,
+                iceRestartRequestedCallback_Server,
                 filterLocalConnections,
-                onlyAllowRelay
+                onlyAllowRelay,
+                maxIceRestarts,
+                iceRestartDelayMs
             );
         }
 
@@ -174,7 +183,7 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         public static void SendReliableToAllClients(IntPtr dataPtr, int size) => SendReliable_ToAllClients(dataPtr, size);
 
-        public static void _CreateOffer(int connectionID) => CreateOffer(connectionID);
+        public static void _CreateOffer(int connectionID, bool iceRestart = false) => CreateOffer(connectionID, iceRestart ? 1 : 0);
 
         public static void _HandleAnswerToOffer(int connectionID, string answer) => HandleAnswer(connectionID, answer);
 

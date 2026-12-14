@@ -24,6 +24,12 @@ const Connection = class {
       this.endOfCandidatesBuffered = false;
       this.remoteDescriptionSet = false;
       this.endOfCandidatesEmitted = false;
+      this.hasHandledOffer = false;
+
+      // RFC 8445 §9.1.1.1 ICE restart state (host-initiated).
+      this.iceRestartCount = 0;
+      this.iceRestartTimer = null;
+      this.iceRestartInFlight = false;
 
       // Always-on lightweight diagnostics ring buffer, flushed with getStats() on failure
       // or pre-connect teardown so host, client, and signal-server views correlate by sessionToken.
@@ -239,6 +245,43 @@ const Connection = class {
        }
     }
 
+    clearIceRestartTimer() {
+       if (this.iceRestartTimer !== null) {
+          clearTimeout(this.iceRestartTimer);
+          this.iceRestartTimer = null;
+       }
+    }
+
+    scheduleIceRestart(reason) {
+       if (this.closing || this.connectionID === -1) return;
+       if (MaxIceRestarts <= 0 || this.iceRestartCount >= MaxIceRestarts || this.iceRestartInFlight) return;
+       if (this.iceRestartTimer !== null) return;
+
+       const self = this;
+       this.iceRestartTimer = setTimeout(function () {
+          self.iceRestartTimer = null;
+          if (self.closing || !self.peerConnection) return;
+          const iceState = self.peerConnection.iceConnectionState;
+          if (iceState === "connected" || iceState === "completed" || iceState === "closed") return;
+          self.triggerIceRestart(reason);
+       }, IceRestartDelayMs);
+    }
+
+    triggerIceRestart(reason) {
+       if (this.closing || this.connectionID === -1 || !this.peerConnection) return false;
+       if (MaxIceRestarts <= 0 || this.iceRestartCount >= MaxIceRestarts || this.iceRestartInFlight) return false;
+       if (this.peerConnection.signalingState !== "stable") return false;
+       if (typeof IceRestartRequested_Server !== "function") return false;
+
+       this.clearIceRestartTimer();
+       this.iceRestartCount++;
+       this.iceRestartInFlight = true;
+       this.recordDiag("ice_restart_requested", { attempt: this.iceRestartCount, reason: reason });
+       console.log(`SERVER -- Requesting ICE restart #${this.iceRestartCount} for connection ${this.connectionID} (${reason}).`);
+       IceRestartRequested_Server(this.connectionID);
+       return true;
+    }
+
     static analyzeTurnFallback(stats, prePruneStats, onlyAllowRelay) {
        if (!stats) return null;
 
@@ -451,6 +494,7 @@ const Connection = class {
 
     captureAndEmitDiagnostics(outcome, closeAfter) {
        this.stopConnectingStatsPoll();
+       this.clearIceRestartTimer();
        if (this.diagEmitted) {
           if (closeAfter && this.peerConnection) {
              try { this.peerConnection.close(); } catch (e) {}
@@ -716,6 +760,8 @@ const Connection = class {
  // Must be null (not ""): Emscripten emits string $Symbol values verbatim as raw JS source,
  // so "" compiles into `var TelemetryUrl = ;` and breaks webgl.framework.js parsing.
  let TelemetryUrl = null;
+ let MaxIceRestarts = 2;
+ let IceRestartDelayMs = 4000;
 
  function SetTelemetryUrl(url) {
     TelemetryUrl = UTF8ToString(url) || "";
@@ -857,8 +903,11 @@ function RegisterServerCallbacks(
     unreliableMessageReceivedCallback_Server,
     createOfferCallback,
     localIceCandidateCallback_Server,
+    iceRestartRequestedCallback_Server,
     filterLocalConnections,
-    onlyAllowRelay
+    onlyAllowRelay,
+    maxIceRestarts,
+    iceRestartDelayMs
  ) {
     var unity_remoteChannelClosedCallback_Server = {{{ makeDynCall('vi', 'remoteChannelClosedCallback_Server') }}};
     RemoteChannelsClosed_Server = function (connectionID) {
@@ -895,6 +944,11 @@ function RegisterServerCallbacks(
        _free(ptr);
     };
 
+    var unity_iceRestartRequestedCallback_Server = {{{ makeDynCall('vi', 'iceRestartRequestedCallback_Server') }}};
+    IceRestartRequested_Server = function (connectionID) {
+       unity_iceRestartRequestedCallback_Server(connectionID);
+    };
+
     function handleReceivedMessage_Server(event, connectionID, unityCallback) {
        
  
@@ -927,6 +981,8 @@ function RegisterServerCallbacks(
     const relayOverride = Connection.readQueryFlag("onlyRelay");
     FilterLocalConnections = filterOverride !== null ? (filterOverride ? 1 : 0) : filterLocalConnections;
     OnlyAllowRelay = relayOverride !== null ? (relayOverride ? 1 : 0) : onlyAllowRelay;
+    MaxIceRestarts = maxIceRestarts > 0 ? maxIceRestarts : 0;
+    IceRestartDelayMs = iceRestartDelayMs > 0 ? iceRestartDelayMs : 4000;
  }
 
 
@@ -1262,11 +1318,22 @@ function CreateRemoteConnection(connectionID) {
    newConn.peerConnection.oniceconnectionstatechange = function () {
       const state = newConn.peerConnection.iceConnectionState;
       newConn.recordDiag("ice_connection_state", { state: state });
-      if (state === 'checking') newConn.startConnectingStatsPoll();
-      else if (state === 'disconnected') newConn.snapshotConnectingStats();
-      else if (state === 'connected' || state === 'completed') newConn.stopConnectingStatsPoll();
+      if (state === 'checking') {
+         newConn.startConnectingStatsPoll();
+         if (!newConn.everConnected) newConn.scheduleIceRestart("checking_timeout");
+      } else if (state === 'disconnected') {
+         newConn.snapshotConnectingStats();
+         newConn.scheduleIceRestart("disconnected_timeout");
+      } else if (state === 'failed') {
+         newConn.clearIceRestartTimer();
+         newConn.triggerIceRestart("ice_failed");
+      } else if (state === 'connected' || state === 'completed') {
+         newConn.stopConnectingStatsPoll();
+         newConn.clearIceRestartTimer();
+         newConn.iceRestartInFlight = false;
+         if (newConn.everConnected) newConn.iceRestartCount = 0;
+      }
       console.log(`SERVER -- ICE Connection State changed to: ${state}`);
-      //wont do anything here since below should handle
    };
 
    newConn.peerConnection.onicegatheringstatechange = function () {
@@ -1284,16 +1351,25 @@ function CreateRemoteConnection(connectionID) {
       newConn.recordDiag("connection_state", { state: state });
       //console.log(`Peer Connection State changed to: ${state}`);
 
-      if (state === 'connected' && !newConn.everConnected) {
-         newConn.everConnected = true;
-         newConn.stopConnectingStatsPoll();
-         newConn.checkAndEmitRelayDiagnostics();
+      if (state === 'connected') {
+         newConn.clearIceRestartTimer();
+         newConn.iceRestartInFlight = false;
+         if (!newConn.everConnected) {
+            newConn.everConnected = true;
+            newConn.stopConnectingStatsPoll();
+            newConn.checkAndEmitRelayDiagnostics();
+         } else {
+            newConn.iceRestartCount = 0;
+         }
       }
 
-      // Only 'failed' is terminal, so it tears down at once. 'disconnected' is transient - ICE
-      // routinely recovers from it on its own - so it is deliberately left alone (ADR 0012).
-      // Matches Connection.OnConnectionStateChange on the standalone transport.
+      // Only 'failed' is terminal, so try an RFC 8445 ICE restart first while budget remains,
+      // and tear down once restarts are exhausted. 'disconnected' is transient and handled by
+      // oniceconnectionstatechange's grace timer.
       if (state === 'failed' || state === 'closed') {
+         if (state === 'failed' && newConn.triggerIceRestart("connection_failed")) {
+            return;
+         }
          if (!newConn.closing) {
             newConn.closing = true;
             if (!newConn.everConnected) {
@@ -1321,6 +1397,7 @@ function CloseClientConnection() {
       ClientConnection = null;
       conn.closing = true;
       conn.stopConnectingStatsPoll();
+      conn.clearIceRestartTimer();
       if (!conn.everConnected && !conn.diagEmitted) {
          conn.captureAndEmitDiagnostics("closed_before_connect", true);
       } else {
@@ -1353,6 +1430,7 @@ function CloseRemoteConnection(connectionID) {
       delete RemoteConnections[connectionID];
       conn.closing = true;
       conn.stopConnectingStatsPoll();
+      conn.clearIceRestartTimer();
       if (!conn.everConnected && !conn.diagEmitted) {
          conn.captureAndEmitDiagnostics("closed_before_connect", true);
       } else {
@@ -1372,6 +1450,8 @@ function CloseAllRemoteConnections() {
       delete RemoteConnections[connectionID];
       if (conn) {
          conn.closing = true;
+         conn.stopConnectingStatsPoll();
+         conn.clearIceRestartTimer();
          if (!conn.everConnected && !conn.diagEmitted) {
             conn.captureAndEmitDiagnostics("closed_before_connect", true);
          } else {
@@ -1492,16 +1572,29 @@ function SendReliable_ToAllClients(dataPtr, dataSize) {
 }
 
 
-//create offer for a client from the server
-function CreateOffer(connectionID) {
+//create offer for a client from the server (iceRestart=1 triggers RFC 8445 §9.1.1.1 ICE restart)
+function CreateOffer(connectionID, iceRestart) {
    //console.log("Create Offer Called");
 
    const conn = RemoteConnections[connectionID];
+   const isRestart = iceRestart === 1;
 
-   conn.peerConnection.createOffer().then(function (offer) {
+   if (isRestart) {
+      conn.endOfCandidatesEmitted = false;
+      conn.remoteDescriptionSet = false;
+      conn.inboundCandidates = [];
+      conn.endOfCandidatesBuffered = false;
+      conn.recordDiag("ice_restart_offer_start", { attempt: conn.iceRestartCount });
+   }
+
+   const offerPromise = isRestart
+      ? conn.peerConnection.createOffer({ iceRestart: true })
+      : conn.peerConnection.createOffer();
+
+   offerPromise.then(function (offer) {
       return conn.peerConnection.setLocalDescription(offer);
    }).then(function () {
-         conn.recordDiag("sdp_offer_set");
+         conn.recordDiag(isRestart ? "sdp_restart_offer_set" : "sdp_offer_set");
 
          //The offer goes out the instant the local description is set. Gathering has only just
          //begun and every candidate it produces is trickled separately, so there is nothing left
@@ -1516,7 +1609,8 @@ function CreateOffer(connectionID) {
          _free(ptr);
 
       }).catch(function (error) {
-            conn.recordDiag("sdp_error", { stage: "createOffer", error: String(error) });
+            conn.iceRestartInFlight = false;
+            conn.recordDiag("sdp_error", { stage: isRestart ? "createRestartOffer" : "createOffer", error: String(error) });
             console.error('Failed to create offer or set local description:', error);
 
             var erroredData = {
@@ -1548,6 +1642,7 @@ function HandleAnswer(connectionID, answerJSON) {
    });
 
    conn.peerConnection.setRemoteDescription(answer).then(function () {
+         conn.iceRestartInFlight = false;
          conn.recordDiag("sdp_remote_answer_set");
 
          //The client will already have trickled candidates at us - it starts gathering as soon as
@@ -1555,14 +1650,24 @@ function HandleAnswer(connectionID, answerJSON) {
          //buffered because there was nothing to attach them to; now there is.
          conn.markRemoteDescriptionSet();
 
+         // If an ICE restart just completed signaling and ICE is still checking, arm the
+         // timer for the next restart attempt in case this generation also stalls.
+         const iceState = conn.peerConnection.iceConnectionState;
+         if (!conn.everConnected && (iceState === 'checking' || iceState === 'new')) {
+            conn.scheduleIceRestart("checking_timeout");
+         } else if (iceState === 'disconnected') {
+            conn.scheduleIceRestart("disconnected_timeout");
+         }
+
    }).catch(function (error) {
+       conn.iceRestartInFlight = false;
        conn.recordDiag("sdp_error", { stage: "setRemoteAnswer", error: String(error) });
        console.error('Failed to set remote description:', error);
        conn.captureAndEmitDiagnostics("sdp_remote_answer_error", true);
    });
 }
 
-//done on client when server sends us an offer
+//done on client when server sends us an offer (initial or ICE restart renegotiation)
 function HandleOffer(offerJSON) {
    //console.log("[Client] Handle Offer Called");
 
@@ -1573,13 +1678,23 @@ function HandleOffer(offerJSON) {
    const conn = ClientConnection;
    var peerConnection = conn.peerConnection;
 
+   const isRenegotiation = conn.hasHandledOffer;
+   conn.hasHandledOffer = true;
+   conn.endOfCandidatesEmitted = false;
+   if (isRenegotiation) {
+      conn.remoteDescriptionSet = false;
+      conn.inboundCandidates = [];
+      conn.endOfCandidatesBuffered = false;
+      conn.recordDiag("ice_restart_offer_received");
+   }
+
    var offer = new RTCSessionDescription({
        type: 'offer',
        sdp: offerData.sdp
    });
 
    peerConnection.setRemoteDescription(offer).then(function () {
-       conn.recordDiag("sdp_remote_offer_set");
+       conn.recordDiag(isRenegotiation ? "sdp_remote_restart_offer_set" : "sdp_remote_offer_set");
 
        //The host began gathering the moment it set its own local description, so its first
        //candidates can beat its offer's arrival here. Release them now that there is a remote
@@ -1590,7 +1705,7 @@ function HandleOffer(offerJSON) {
    }).then(function (answer) {
        return peerConnection.setLocalDescription(answer);
       }).then(function () {
-         conn.recordDiag("sdp_local_answer_set");
+         conn.recordDiag(isRenegotiation ? "sdp_local_restart_answer_set" : "sdp_local_answer_set");
 
          //The answer goes out the instant the local description is set - the second of the two
          //multi-second stalls the join used to sit through. Our own candidates follow as they are
@@ -1663,6 +1778,8 @@ const WebGLWebRTCLib = {
    $MemoryManager: MemoryManager,
    $IceServers: IceServers,
    $TelemetryUrl: TelemetryUrl,
+   $MaxIceRestarts: MaxIceRestarts,
+   $IceRestartDelayMs: IceRestartDelayMs,
    RegisterICEServers,
    SetTelemetryUrl,
    SetDiagnosticSessionToken,
@@ -1693,4 +1810,6 @@ autoAddDeps(WebGLWebRTCLib, "$RemoteConnections");
 autoAddDeps(WebGLWebRTCLib, "$MemoryManager");
 autoAddDeps(WebGLWebRTCLib, "$IceServers");
 autoAddDeps(WebGLWebRTCLib, "$TelemetryUrl");
+autoAddDeps(WebGLWebRTCLib, "$MaxIceRestarts");
+autoAddDeps(WebGLWebRTCLib, "$IceRestartDelayMs");
 mergeInto(LibraryManager.library, WebGLWebRTCLib);

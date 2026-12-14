@@ -77,6 +77,12 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
             CanoeWebRTC.RaiseLocalIceCandidate(connectionID, candidate ?? TrickledICE.EndOfCandidates);
         }
 
+        [MonoPInvokeCallback(typeof(Action<int>))]
+        private static void OnIceRestartRequested(int connectionID)
+        {
+            CanoeWebRTC.RaiseIceRestartRequested(connectionID);
+        }
+
 
         public int nextConnID = 0;
 
@@ -115,8 +121,11 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 UnreliableMessageReceivedCallback_Server,
                 OnOfferCreated,
                 OnLocalIceCandidate,
+                OnIceRestartRequested,
                 (CanoeWebRTC._filterLocalConnections ? 1 : 0),
-                (CanoeWebRTC._onlyAllowRelay ? 1 : 0)
+                (CanoeWebRTC._onlyAllowRelay ? 1 : 0),
+                CanoeWebRTC._maxIceRestarts,
+                CanoeWebRTC._iceRestartDelayMs
             );
 
 
@@ -286,10 +295,10 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
 
         static ConcurrentDictionary<int, TaskCompletionSource<OfferAnswer>> offerTasks = new ConcurrentDictionary<int, TaskCompletionSource<OfferAnswer>>();
 
-        public static void CreateOffer(int connectionID, TaskCompletionSource<OfferAnswer> offerCompletionSource)
+        public static void CreateOffer(int connectionID, TaskCompletionSource<OfferAnswer> offerCompletionSource, bool iceRestart = false)
         {
-            offerTasks.TryAdd(connectionID, offerCompletionSource);
-            WebGLWebRTC._CreateOffer(connectionID);
+            offerTasks[connectionID] = offerCompletionSource;
+            WebGLWebRTC._CreateOffer(connectionID, iceRestart);
 
         }
 

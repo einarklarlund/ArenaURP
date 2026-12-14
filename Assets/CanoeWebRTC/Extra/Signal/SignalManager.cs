@@ -58,6 +58,7 @@ public class SignalManager : MonoBehaviour
     private class TrickleRoute
     {
         public string sessionToken;
+        public int peerSignalID;
         public readonly OutboundCandidateBuffer buffer = new OutboundCandidateBuffer();
     }
 
@@ -100,6 +101,8 @@ public class SignalManager : MonoBehaviour
         //The transport gathers candidates; we address and relay them. It raises this without
         //knowing anything about sessions or opcodes.
         CanoeWebRTC.OnLocalIceCandidate += HandleLocalIceCandidate;
+        CanoeWebRTC.OnIceRestartRequested += HandleIceRestartRequested;
+        CanoeWebRTC.OnConnectionClosed += HandleConnectionClosed;
         CanoeWebRTC.SetTelemetryUrl(ResolveTelemetryUrl());
 
         StartSignalClient();
@@ -196,6 +199,8 @@ public class SignalManager : MonoBehaviour
     {
         IsSignalConnected = false;
         CanoeWebRTC.OnLocalIceCandidate -= HandleLocalIceCandidate;
+        CanoeWebRTC.OnIceRestartRequested -= HandleIceRestartRequested;
+        CanoeWebRTC.OnConnectionClosed -= HandleConnectionClosed;
 
         client.Disconnect();
         client = null;
@@ -249,7 +254,11 @@ public class SignalManager : MonoBehaviour
 
         //Filed before the offer is created, not after: creating it sets the local description,
         //which starts gathering, so candidates can appear while we are still awaiting it.
-        trickleRoutes[connectionID] = new TrickleRoute { sessionToken = sessionToken };
+        trickleRoutes[connectionID] = new TrickleRoute
+        {
+            sessionToken = sessionToken,
+            peerSignalID = SignalID,
+        };
         CanoeWebRTC.SetDiagnosticSessionToken(connectionID, sessionToken);
 
         OfferAnswer offerResult = await CanoeWebRTC.CreateOfferForClient(connectionID);
@@ -267,6 +276,43 @@ public class SignalManager : MonoBehaviour
         client.Send(sendOfferSerializer(offerResult, SignalID, connectionID, sessionToken));
 
         OpenTrickleRoute(connectionID);
+    }
+
+    //Host-initiated RFC 8445 §9.1.1.1 ICE restart: re-offers on the existing session token so
+    //both peers bind fresh ICE credentials/ports and retry connectivity checks.
+    private async void HandleIceRestartRequested(int connectionID)
+    {
+        if (!trickleRoutes.TryGetValue(connectionID, out TrickleRoute route))
+        {
+            Debug.LogWarning($"<color=cyan>[Signal]</color> No signaling route for connection {connectionID}; cannot perform ICE restart.");
+            return;
+        }
+
+        string sessionToken = route.sessionToken;
+        int peerSignalID = route.peerSignalID;
+
+        // Hold candidates for the new ICE generation behind the restart offer (RFC 8838 §2).
+        route.buffer.Reset();
+
+        Debug.Log($"<color=cyan>[Signal]</color> Creating ICE restart offer for connection {connectionID}.");
+        OfferAnswer offerResult = await CanoeWebRTC.CreateOfferForClient(connectionID, iceRestart: true);
+
+        if (offerResult.error)
+        {
+            Debug.LogWarning($"<color=cyan>[Signal]</color> Error when creating ICE restart offer: {offerResult.errorMessage}");
+            return;
+        }
+
+        if (!trickleRoutes.TryGetValue(connectionID, out TrickleRoute currentRoute) || currentRoute.sessionToken != sessionToken)
+            return;
+
+        client.Send(sendOfferSerializer(offerResult, peerSignalID, connectionID, sessionToken));
+        OpenTrickleRoute(connectionID);
+    }
+
+    private void HandleConnectionClosed(int connectionID)
+    {
+        trickleRoutes.Remove(connectionID);
     }
 
     //`0x04 int32 targetClientSignalId int32 connectionId [tok] sdp...` - the host echoes the token
@@ -322,6 +368,10 @@ public class SignalManager : MonoBehaviour
         }
 
         string sessionToken = route.sessionToken;
+
+        // Hold candidates for this offer's ICE generation behind our answer (RFC 8838 §2).
+        // No-op on initial join; required when handling an ICE restart re-offer.
+        route.buffer.Reset();
 
         OfferAnswer answerResult = await CanoeWebRTC.CreateAnswerForServer(offerAnswer);
 
@@ -414,11 +464,8 @@ public class SignalManager : MonoBehaviour
     private void SendTrickle(int connectionID, TrickleRoute route, string candidate)
     {
         client.Send(trickleSerializer(connectionID == clientRouteID ? trickleToHost : trickleToClient, route.sessionToken, candidate));
-
-        //The marker means this agent has gathered its last candidate, so the route has no further
-        //use. Retiring it here also keeps a host's table from growing one entry per join.
-        if (string.IsNullOrEmpty(candidate))
-            trickleRoutes.Remove(connectionID);
+        // Keep the route alive past end-of-candidates so host-initiated ICE restarts can
+        // renegotiate on the same session token; HandleConnectionClosed retires it on teardown.
     }
 
     //`0x08|0x09 [tok] candidate...` - no target player id, the token is the whole route. The

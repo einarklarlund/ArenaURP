@@ -59,6 +59,12 @@ namespace FishNet.Transporting.CanoeWebRTC
         public bool onlyAllowRelay = false;
         public static bool _onlyAllowRelay;
 
+        public int maxIceRestarts = 2;
+        public static int _maxIceRestarts;
+
+        public int iceRestartDelayMs = 4000;
+        public static int _iceRestartDelayMs;
+
         public List<ICEServer> iceServers = new List<ICEServer>();
         public static List<ICEServer> _iceServers;
 
@@ -70,6 +76,8 @@ namespace FishNet.Transporting.CanoeWebRTC
             _iceServers = iceServers;
             _filterLocalConnections = filterLocalConnections;
             _onlyAllowRelay = onlyAllowRelay;
+            _maxIceRestarts = maxIceRestarts;
+            _iceRestartDelayMs = iceRestartDelayMs;
 
             _operationTimeoutDurationMilliseconds = operationTimeoutDurationMilliseconds;
             _signalTimeoutDurationMilliseconds = signalTimeoutDurationMilliseconds;
@@ -305,6 +313,11 @@ namespace FishNet.Transporting.CanoeWebRTC
             {
                 StopSignalTimeout(ClientConnectionID);
             }
+            else if (connectionStateArgs.ConnectionState == LocalConnectionState.Stopped && !IsLocalHostClient)
+            {
+                StopSignalTimeout(ClientConnectionID);
+                RaiseConnectionClosed(ClientConnectionID);
+            }
 
             OnClientConnectionState?.Invoke(connectionStateArgs);
         }
@@ -325,6 +338,11 @@ namespace FishNet.Transporting.CanoeWebRTC
             if (connectionStateArgs.ConnectionState == RemoteConnectionState.Started)
             {
                 StopSignalTimeout(connectionStateArgs.ConnectionId);
+            }
+            else if (connectionStateArgs.ConnectionState == RemoteConnectionState.Stopped && connectionStateArgs.ConnectionId != LocalHostConnectionID)
+            {
+                StopSignalTimeout(connectionStateArgs.ConnectionId);
+                RaiseConnectionClosed(connectionStateArgs.ConnectionId);
             }
 
             OnRemoteConnectionState?.Invoke(connectionStateArgs);
@@ -404,6 +422,27 @@ namespace FishNet.Transporting.CanoeWebRTC
         internal static void RaiseLocalIceCandidate(int connectionId, string candidate)
         {
             OnLocalIceCandidate?.Invoke(connectionId, candidate);
+        }
+
+        /// <summary>
+        /// Raised on the host when a remote peer connection requests an RFC 8445 §9.1.1.1 ICE
+        /// restart (stalled in checking/disconnected or hit failed while restart budget remains).
+        /// </summary>
+        public static Action<int> OnIceRestartRequested;
+
+        internal static void RaiseIceRestartRequested(int connectionId)
+        {
+            OnIceRestartRequested?.Invoke(connectionId);
+        }
+
+        /// <summary>
+        /// Raised when a peer connection closes so the signalling layer can retire its trickle route.
+        /// </summary>
+        public static Action<int> OnConnectionClosed;
+
+        internal static void RaiseConnectionClosed(int connectionId)
+        {
+            OnConnectionClosed?.Invoke(connectionId);
         }
 
         /// <summary>
@@ -637,8 +676,8 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         //Server
 
-        //Create Offer For a client from the server (us)
-        public static async Task<OfferAnswer> CreateOfferForClient(int connectionID)
+        //Create Offer For a client from the server (us). Set iceRestart=true for RFC 8445 §9.1.1.1 ICE restart.
+        public static async Task<OfferAnswer> CreateOfferForClient(int connectionID, bool iceRestart = false)
         {
 
             if (_server.GetLocalConnectionState() != LocalConnectionState.Started)
@@ -646,18 +685,33 @@ namespace FishNet.Transporting.CanoeWebRTC
                 return new OfferAnswer("", true, "Server not started");
             }
 
-            CancellationToken token = StartSignalTimeout(connectionID);
+            // Keep any existing overall join timeout running across pre-connect ICE restarts so
+            // restarts cannot stretch a dead join indefinitely; only start a new one on initial offer.
+            CancellationToken token;
+            if (iceRestart)
+            {
+                token = remoteCancellationTokenSources.TryGetValue(connectionID, out CancellationTokenSource existing)
+                    ? existing.Token
+                    : CancellationToken.None;
+            }
+            else
+            {
+                token = StartSignalTimeout(connectionID);
+            }
 
             var timeoutTask = Task.Delay(_operationTimeoutDurationMilliseconds);
 
             Task<OfferAnswer> operationTask;
 
 #if !UNITY_WEBGL || UNITY_EDITOR
-            Connection connection = _server.connections[connectionID];
-            operationTask = CreateOfferAsync(connection, token);
+            if (!_server.connections.TryGetValue(connectionID, out Connection connection))
+            {
+                return new OfferAnswer("", true, $"Unknown connection {connectionID}");
+            }
+            operationTask = CreateOfferAsync(connection, token, iceRestart);
 #else
     TaskCompletionSource<OfferAnswer> offerCompletionSource = new TaskCompletionSource<OfferAnswer>();
-    WebGLServerSocket.CreateOffer(connectionID, offerCompletionSource);
+    WebGLServerSocket.CreateOffer(connectionID, offerCompletionSource, iceRestart);
     operationTask = offerCompletionSource.Task;
 #endif
 
@@ -684,7 +738,7 @@ namespace FishNet.Transporting.CanoeWebRTC
 
 
 #if !UNITY_WEBGL || UNITY_EDITOR
-        private static async Task<OfferAnswer> CreateOfferAsync(Connection clientConnection, CancellationToken token)
+        private static async Task<OfferAnswer> CreateOfferAsync(Connection clientConnection, CancellationToken token, bool iceRestart)
         {
 
             if (token.IsCancellationRequested)
@@ -693,8 +747,15 @@ namespace FishNet.Transporting.CanoeWebRTC
                 return new OfferAnswer("", true, "Operation was cancelled");
             }
 
+            if (iceRestart)
+            {
+                clientConnection.PrepareForIceRestartOffer();
+            }
 
-            RTCSessionDescriptionAsyncOperation offerOp = clientConnection.localConnection.CreateOffer();
+            RTCOfferAnswerOptions offerOptions = new RTCOfferAnswerOptions { iceRestart = iceRestart };
+            RTCSessionDescriptionAsyncOperation offerOp = iceRestart
+                ? clientConnection.localConnection.CreateOffer(ref offerOptions)
+                : clientConnection.localConnection.CreateOffer();
 
             await WaitUntilOperationIsDone(offerOp);
 
@@ -831,6 +892,7 @@ namespace FishNet.Transporting.CanoeWebRTC
             //The client will already have trickled candidates at us - it starts gathering as soon
             //as it sets its own local description, which is before we ever see this answer. They
             //were buffered because there was nothing to attach them to; now there is.
+            remoteConnection.MarkIceRestartNegotiationFinished();
             remoteConnection.RemoteDescriptionSet();
 
         }
@@ -839,16 +901,30 @@ namespace FishNet.Transporting.CanoeWebRTC
 #endif
 
         //CLIENT
-        //Create answer for server / Recieve offer from server
+        //Create answer for server / Recieve offer from server (handles both initial offer and ICE restart renegotiation)
         public static async Task<OfferAnswer> CreateAnswerForServer(OfferAnswer offer)
         {
-
-            if (_client.GetLocalConnectionState() != LocalConnectionState.Starting)
+            LocalConnectionState clientState = _client.GetLocalConnectionState();
+            if (clientState != LocalConnectionState.Starting && clientState != LocalConnectionState.Started)
             {
                 return new OfferAnswer("", true, "Client not started");
             }
 
-            CancellationToken token = StartSignalTimeout(ClientConnectionID);
+            // Start the overall join timeout once during initial join; reuse it across pre-connect
+            // ICE restarts and skip it for mid-match restarts on an already-Started connection.
+            CancellationToken token;
+            if (clientState == LocalConnectionState.Started)
+            {
+                token = CancellationToken.None;
+            }
+            else if (clientCancellationTokenSource != null)
+            {
+                token = clientCancellationTokenSource.Token;
+            }
+            else
+            {
+                token = StartSignalTimeout(ClientConnectionID);
+            }
 
 
             var timeoutTask = Task.Delay(_operationTimeoutDurationMilliseconds);
@@ -909,6 +985,8 @@ namespace FishNet.Transporting.CanoeWebRTC
                 type = RTCSdpType.Offer,
                 sdp = offer.sdp
             };
+
+            connection.PrepareForRemoteOffer();
 
             var remoteDescOp = connection.localConnection.SetRemoteDescription(ref descOffer);
 
