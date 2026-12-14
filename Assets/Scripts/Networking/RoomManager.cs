@@ -14,8 +14,12 @@ public class RoomManager : MonoBehaviour
     /// </summary>
     private bool joinInFlight;
 #if UNITY_WEBGL && !UNITY_EDITOR
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern string Arena_GetLocationHash();
+
     private bool pendingAutoHost;
     private string pendingAutoJoinCode;
+    private bool waitingForAutoJoinHash;
 #endif
 
     private void Start()
@@ -54,7 +58,15 @@ public class RoomManager : MonoBehaviour
         string url = Application.absoluteURL;
         pendingAutoHost = UrlQuery.GetFlag(url, "autoHost");
         if (!pendingAutoHost && UrlQuery.TryGet(url, "autoJoin", out string code) && !string.IsNullOrWhiteSpace(code))
-            pendingAutoJoinCode = code.Trim().ToUpperInvariant();
+        {
+            string trimmed = code.Trim();
+            if (string.Equals(trimmed, "wait", System.StringComparison.OrdinalIgnoreCase))
+            {
+                waitingForAutoJoinHash = true;
+                return;
+            }
+            pendingAutoJoinCode = trimmed.ToUpperInvariant();
+        }
 
         if (!pendingAutoHost && string.IsNullOrEmpty(pendingAutoJoinCode))
             return;
@@ -63,6 +75,22 @@ public class RoomManager : MonoBehaviour
             HandleSignalConnectedForAutoAction();
         else
             SignalManager.OnSignalConnected += HandleSignalConnectedForAutoAction;
+    }
+
+    private void Update()
+    {
+        if (!waitingForAutoJoinHash || !SignalManager.IsSignalConnected)
+            return;
+
+        string hash = Arena_GetLocationHash();
+        if (UrlQuery.TryGetFragment(hash, "autoJoin", out string hashCode)
+            && !string.IsNullOrWhiteSpace(hashCode))
+        {
+            waitingForAutoJoinHash = false;
+            string code = hashCode.Trim().ToUpperInvariant();
+            Debug.Log($"[RoomManager] Auto-joining room {code} from URL hash (#autoJoin=).");
+            JoinRoom(code);
+        }
     }
 
     private void HandleSignalConnectedForAutoAction()

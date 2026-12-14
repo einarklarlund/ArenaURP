@@ -21,7 +21,26 @@ public static class UrlQuery
             ? url.Substring(queryStart + 1, fragmentStart - queryStart - 1)
             : url.Substring(queryStart + 1);
 
-        string[] pairs = query.Split('&');
+        return TryGetFromPairs(query, key, out value);
+    }
+
+    public static bool TryGetFragment(string url, string key, out string value)
+    {
+        value = null;
+        if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key))
+            return false;
+
+        int fragmentStart = url.IndexOf('#');
+        if (fragmentStart < 0 || fragmentStart + 1 >= url.Length)
+            return false;
+
+        return TryGetFromPairs(url.Substring(fragmentStart + 1), key, out value);
+    }
+
+    private static bool TryGetFromPairs(string pairsString, string key, out string value)
+    {
+        value = null;
+        string[] pairs = pairsString.Split('&');
         for (int i = 0; i < pairs.Length; i++)
         {
             string pair = pairs[i];
