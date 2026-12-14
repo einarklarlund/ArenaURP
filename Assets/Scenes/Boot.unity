@@ -951,6 +951,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SignalManager
   SignalAddress: wss://einark.duckdns.org/Signal
+  TelemetryUrl: 
   copyCreatedRoomCodeToClipboard: 0
   roomCode: 
 --- !u!114 &1878555495

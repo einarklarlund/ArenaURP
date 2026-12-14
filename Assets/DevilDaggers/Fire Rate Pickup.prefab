@@ -205,7 +205,7 @@ MonoBehaviour:
   _spectatorInterpolation: 2
   _enableTeleport: 0
   _teleportThreshold: 1
-  <PrefabId>k__BackingField: 54
+  <PrefabId>k__BackingField: 53
   <SpawnableCollectionId>k__BackingField: 0
   <AssetPathHash>k__BackingField: 16060995641949629251
   SceneId: 0
@@ -233,7 +233,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: -8584044933603992558
+  _initializedTimestamp: -8584043828755114108
 --- !u!114 &9115346723665292628
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -314,7 +314,7 @@ MonoBehaviour:
   magnetMaxSpeed: 14
   magnetDamping: 1.5
   fireRateMultiplier: 1.6
-  spreadMultiplier: 1.25
+  spreadMultiplier: 1.5
   fireRateDuration: 8
   tumbleDuration: 0.4
   homingSpeed: 20

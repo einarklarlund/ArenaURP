@@ -54,16 +54,15 @@ public class WeaponEditor : Editor
         nameof(Weapon.altFirePickupRepelForce) => true,
         nameof(Weapon.altFireProjectilePrefab) => true,
         nameof(Weapon.altFireChargeEffect) => true,
+        nameof(Weapon.altFireEffect) => true,
         _ => false,
     };
 
     private static bool IsDevilDaggersMaterialEffectsField(string propertyName) => propertyName switch
     {
-        nameof(Weapon.pressBlendDuration) => true,
-        nameof(Weapon.holdBlendDuration) => true,
-        nameof(Weapon.releaseBlendDuration) => true,
-        nameof(Weapon.shotFlashBlendDuration) => true,
+        nameof(Weapon.devilDaggersVfxConfig) => true,
         nameof(Weapon.materialEffectRenderer) => true,
+        nameof(Weapon.thermalLight) => true,
         _ => false,
     };
 }
