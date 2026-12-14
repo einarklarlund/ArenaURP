@@ -1,32 +1,89 @@
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 using System;
+using System.IO;
 using System.Linq;
 
 public class BuildScripts
 {
+    private static readonly string[] NonGameplaySceneNames =
+    {
+        "Debug.unity",
+        "LevelGenSandbox.unity",
+    };
+
     [MenuItem("Build/Build WebGL Development")]
     public static void BuildWebGLDevelopment()
     {
-        string buildPath = "builds/webgl";
-        
-        // Get all enabled scenes in Build Settings
-        string[] scenes = EditorBuildSettings.scenes
+        string[] args = Environment.GetCommandLineArgs();
+        string buildPath = GetArgValue(args, "-customBuildPath") ?? "builds/webgl";
+        bool noProfiler = args.Contains("-noProfiler") || Application.isBatchMode;
+        bool wantScriptsOnly = args.Contains("-scriptsOnly");
+        bool e2eScenesOnly = args.Contains("-e2eScenesOnly");
+
+        BuildReport report = BuildWebGLDevelopment(buildPath, wantScriptsOnly, noProfiler, e2eScenesOnly);
+        if (report.summary.result != BuildResult.Succeeded && Application.isBatchMode)
+            EditorApplication.Exit(1);
+    }
+
+    public static BuildReport BuildWebGLDevelopment(string buildPath, bool scriptsOnly, bool noProfiler, bool e2eScenesOnly = false)
+    {
+        var enabledScenes = EditorBuildSettings.scenes
             .Where(s => s.enabled)
-            .Select(s => s.path)
-            .ToArray();
-
-        // Configure build options for a Development build
-        BuildPlayerOptions buildPlayerOptions = new()
+            .Select(s => s.path);
+        if (e2eScenesOnly)
         {
-            scenes = scenes,
-            locationPathName = buildPath,
-            target = BuildTarget.WebGL,
-            options = BuildOptions.Development | BuildOptions.ConnectWithProfiler
-        };
+            enabledScenes = enabledScenes.Where(p => !NonGameplaySceneNames.Any(ex => p.EndsWith("/" + ex, StringComparison.OrdinalIgnoreCase)));
+        }
+        string[] scenes = enabledScenes.ToArray();
 
-        BuildPipeline.BuildPlayer(buildPlayerOptions);
+        BuildOptions options = BuildOptions.Development;
+        if (!noProfiler)
+            options |= BuildOptions.ConnectWithProfiler;
+
+        // Only pass BuildScriptsOnly when a previous data bundle exists so Unity won't fail on a clean directory.
+        string buildSubDir = Path.Combine(buildPath, "Build");
+        bool hasExistingData = Directory.Exists(buildSubDir)
+            && Directory.EnumerateFiles(buildSubDir, "*.data*").Any();
+        if (scriptsOnly && hasExistingData)
+            options |= BuildOptions.BuildScriptsOnly;
+
+        // Tune WebGL + IL2CPP for fast iteration:
+        // - WasmCodeOptimization.BuildTimes avoids LTO/emcc link opt passes.
+        // - Il2CppCodeGeneration.OptimizeSize enables Full Generic Sharing ("Faster (smaller) builds"),
+        //   dramatically shrinking Il2CppGenericMethodPointerTable.c, Il2CppInvokerTable.cpp, and webgl.wasm (77MB -> 46MB).
+        // Avoid overriding --compiler-flags=-O0 here: it bloats webgl.wasm back to ~75MB and invalidates
+        // Bee's cached libil2cpp + GameAssembly .o files across builds.
+        var previousCodeOpt = UnityEditor.WebGL.UserBuildSettings.codeOptimization;
+        var previousCodeGen = PlayerSettings.GetIl2CppCodeGeneration(NamedBuildTarget.WebGL);
+
+        UnityEditor.WebGL.UserBuildSettings.codeOptimization = UnityEditor.WebGL.WasmCodeOptimization.BuildTimes;
+        if (previousCodeGen != Il2CppCodeGeneration.OptimizeSize)
+            PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.WebGL, Il2CppCodeGeneration.OptimizeSize);
+
+        try
+        {
+            Debug.Log($"[BuildScripts] Starting WebGL Development build -> {buildPath} (options: {options})");
+            BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = scenes,
+                locationPathName = buildPath,
+                target = BuildTarget.WebGL,
+                options = options
+            });
+            Debug.Log($"[BuildScripts] WebGL Development build {report.summary.result} in {report.summary.totalTime.TotalSeconds:F1}s (size: {report.summary.totalSize / (1024f * 1024f):F1} MB)");
+            if (report.summary.result != BuildResult.Succeeded)
+                Debug.LogError($"Build Failed: {report.summary.result}");
+            return report;
+        }
+        finally
+        {
+            UnityEditor.WebGL.UserBuildSettings.codeOptimization = previousCodeOpt;
+            if (previousCodeGen != Il2CppCodeGeneration.OptimizeSize)
+                PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.WebGL, previousCodeGen);
+        }
     }
 
     /// <summary>
@@ -44,7 +101,12 @@ public class BuildScripts
     {
         string path = GetArgValue(Environment.GetCommandLineArgs(), "-customBuildPath") ?? "builds/webgl_release";
         var previous = UnityEditor.WebGL.UserBuildSettings.codeOptimization;
+        var previousCodeGen = PlayerSettings.GetIl2CppCodeGeneration(NamedBuildTarget.WebGL);
+        string previousIl2CppArgs = PlayerSettings.GetAdditionalIl2CppArgs();
         UnityEditor.WebGL.UserBuildSettings.codeOptimization = ReleaseCodeOptimization;
+        PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.WebGL, Il2CppCodeGeneration.OptimizeSpeed);
+        PlayerSettings.SetAdditionalIl2CppArgs(string.Empty);
+        BuildResult result = BuildResult.Unknown;
         try
         {
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -54,16 +116,18 @@ public class BuildScripts
                 target = BuildTarget.WebGL,
                 options = BuildOptions.None,
             });
-            if (report.summary.result != BuildResult.Succeeded)
-            {
-                Debug.LogError($"Build Failed: {report.summary.result}");
-                if (Application.isBatchMode) EditorApplication.Exit(1);
-            }
+            result = report.summary.result;
+            if (result != BuildResult.Succeeded)
+                Debug.LogError($"Build Failed: {result}");
         }
         finally
         {
             UnityEditor.WebGL.UserBuildSettings.codeOptimization = previous;
+            PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.WebGL, previousCodeGen);
+            PlayerSettings.SetAdditionalIl2CppArgs(previousIl2CppArgs);
         }
+        if (result != BuildResult.Succeeded && Application.isBatchMode)
+            EditorApplication.Exit(1);
     }
 
     public static void BuildProject()
