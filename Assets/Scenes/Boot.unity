@@ -365,15 +365,6 @@ MonoBehaviour:
   - url: stun:stun.l.google.com:19302
     username: 
     credential: 
-  - url: stun:stun2.l.google.com:19302
-    username: 
-    credential: 
-  - url: stun:stun3.l.google.com:19302
-    username: 
-    credential: 
-  - url: stun:stun4.l.google.com:19302
-    username: 
-    credential: 
   - url: stun:stun.cloudflare.com:3478
     username: 
     credential: 
