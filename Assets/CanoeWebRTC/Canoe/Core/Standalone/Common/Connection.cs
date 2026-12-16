@@ -6,6 +6,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Unity.WebRTC;
 using UnityEngine;
@@ -43,6 +44,13 @@ namespace FishNet.Transporting.CanoeWebRTC
         private bool _everConnected;
         private int _iceRestartCount;
         private bool _iceRestartInFlight;
+
+        // RFC 8829 §5.2.1 (a=mid) and RFC 8838 §10/§13 (ICE generation isolation across restarts).
+        private string _remoteMid = "0";
+        private string _remoteUfrag;
+        private string _previousRemoteUfrag;
+        private bool _renegotiating;
+        private const ulong UnreliableMaxBufferedBytes = 64 * 1024;
 
         public ClientSocket _clientSocket;
         public ServerSocket _serverSocket;
@@ -260,6 +268,8 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         public void PrepareForIceRestartOffer()
         {
+            _previousRemoteUfrag = _remoteUfrag;
+            _renegotiating = true;
             _endOfCandidatesEmitted = false;
             inboundCandidates.Reset();
         }
@@ -270,7 +280,43 @@ namespace FishNet.Transporting.CanoeWebRTC
             _hasHandledOffer = true;
             _endOfCandidatesEmitted = false;
             if (isRenegotiation)
+            {
+                _previousRemoteUfrag = _remoteUfrag;
+                _renegotiating = true;
                 inboundCandidates.Reset();
+            }
+        }
+
+        public void SetRemoteSdpMetadata(string sdp)
+        {
+            _remoteMid = ExtractSdpMid(sdp);
+            string ufrag = ExtractSdpUfrag(sdp);
+            if (!string.IsNullOrEmpty(ufrag))
+                _remoteUfrag = ufrag;
+        }
+
+        private static string ExtractSdpMid(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp))
+                return "0";
+            Match match = Regex.Match(sdp, @"^a=mid:([^\r\n]+)", RegexOptions.Multiline);
+            return match.Success ? match.Groups[1].Value.Trim() : "0";
+        }
+
+        private static string ExtractSdpUfrag(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp))
+                return null;
+            Match match = Regex.Match(sdp, @"^a=ice-ufrag:([^\r\n]+)", RegexOptions.Multiline);
+            return match.Success ? match.Groups[1].Value.Trim() : null;
+        }
+
+        private static string ExtractCandidateUfrag(string candidate)
+        {
+            if (string.IsNullOrEmpty(candidate))
+                return null;
+            Match match = Regex.Match(candidate, @"\bufrag\s+(\S+)");
+            return match.Success ? match.Groups[1].Value : null;
         }
 
         public void MarkIceRestartNegotiationFinished()
@@ -336,6 +382,17 @@ namespace FishNet.Transporting.CanoeWebRTC
             if (closing || localConnection == null)
                 return;
 
+            bool isEnd = InboundCandidateQueue.IsEndOfCandidates(candidate);
+            string candUfrag = isEnd ? null : ExtractCandidateUfrag(candidate);
+
+            if (_renegotiating)
+            {
+                if (isEnd)
+                    return;
+                if (!string.IsNullOrEmpty(_previousRemoteUfrag) && candUfrag == _previousRemoteUfrag)
+                    return;
+            }
+
             if (inboundCandidates.TryApplyNow(candidate))
                 ApplyRemoteCandidate(candidate);
         }
@@ -346,6 +403,7 @@ namespace FishNet.Transporting.CanoeWebRTC
         /// </summary>
         public void RemoteDescriptionSet()
         {
+            _renegotiating = false;
             foreach (string candidate in inboundCandidates.Release())
                 ApplyRemoteCandidate(candidate);
         }
@@ -367,12 +425,16 @@ namespace FishNet.Transporting.CanoeWebRTC
                 return;
             }
 
+            string candUfrag = ExtractCandidateUfrag(candidate);
+            if (!string.IsNullOrEmpty(_remoteUfrag) && !string.IsNullOrEmpty(candUfrag) && candUfrag != _remoteUfrag)
+                return;
+
             try
             {
                 localConnection.AddIceCandidate(new RTCIceCandidate(new RTCIceCandidateInit
                 {
                     candidate = candidate,
-                    sdpMid = "0",
+                    sdpMid = _remoteMid,
                     sdpMLineIndex = 0
                 }));
             }
@@ -583,6 +645,8 @@ namespace FishNet.Transporting.CanoeWebRTC
                     {
                         while (sendQueue.TryDequeue(out byte[] data))
                         {
+                            if (channel == Channel.Unreliable && dataChannel.BufferedAmount >= UnreliableMaxBufferedBytes)
+                                continue;
                             dataChannel.Send(data);
                         }
                     }

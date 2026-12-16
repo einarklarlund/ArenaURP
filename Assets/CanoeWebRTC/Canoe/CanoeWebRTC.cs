@@ -893,6 +893,7 @@ namespace FishNet.Transporting.CanoeWebRTC
             //as it sets its own local description, which is before we ever see this answer. They
             //were buffered because there was nothing to attach them to; now there is.
             remoteConnection.MarkIceRestartNegotiationFinished();
+            remoteConnection.SetRemoteSdpMetadata(answer.sdp);
             remoteConnection.RemoteDescriptionSet();
 
         }
@@ -1007,6 +1008,7 @@ namespace FishNet.Transporting.CanoeWebRTC
             //The host began gathering the moment it set its own local description, so its first
             //candidates can beat its offer's arrival here. Release them now that there is a remote
             //description to attach them to; from here the queue passes everything straight through.
+            connection.SetRemoteSdpMetadata(offer.sdp);
             connection.RemoteDescriptionSet();
 
             RTCSessionDescriptionAsyncOperation answerOp = connection.localConnection.CreateAnswer();

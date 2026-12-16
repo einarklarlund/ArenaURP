@@ -12,6 +12,7 @@ const Connection = class {
       this.connectionID = -1;
       this.peerConnection = null;
       this.channelsOpened = 0;
+      this.channelsReadyEmitted = false;
       this.local_unreliableDataChannel = null;
       this.local_reliableDataChannel = null;
       this.remote_unreliableDataChannel = null;
@@ -25,6 +26,12 @@ const Connection = class {
       this.remoteDescriptionSet = false;
       this.endOfCandidatesEmitted = false;
       this.hasHandledOffer = false;
+
+      // RFC 8829 §5.2.1 (a=mid) and RFC 8838 §10/§13 (ICE generation isolation across restarts).
+      this.remoteMid = "0";
+      this.remoteUfrag = null;
+      this.previousRemoteUfrag = null;
+      this.renegotiating = false;
 
       // RFC 8445 §9.1.1.1 ICE restart state (host-initiated).
       this.iceRestartCount = 0;
@@ -578,11 +585,104 @@ const Connection = class {
     }
 
 
-    // Candidates - inbound
+    // Candidates - inbound & SDP metadata (RFC 8829 §5.2.1, RFC 8838 §10 & §13)
 
     /** An empty (or absent) candidate is the end-of-candidates marker. */
     static isEndOfCandidates(candidate) {
        return candidate === null || candidate === undefined || candidate === "";
+    }
+
+    /** Extract the remote SDP's media section identifier (RFC 8829 §5.2.1), falling back to "0". */
+    static extractSdpMid(sdp) {
+       if (!sdp) return "0";
+       const match = sdp.match(/^a=mid:([^\r\n]+)/m);
+       return match ? match[1].trim() : "0";
+    }
+
+    /** Extract the remote SDP's ICE ufrag (RFC 8838 §10) to detect stale-generation candidates. */
+    static extractSdpUfrag(sdp) {
+       if (!sdp) return null;
+       const match = sdp.match(/^a=ice-ufrag:([^\r\n]+)/m);
+       return match ? match[1].trim() : null;
+    }
+
+    /** Extract the ufrag extension attribute from a trickled ICE candidate line, if present. */
+    static extractCandidateUfrag(candidate) {
+       if (!candidate) return null;
+       const match = candidate.match(/\bufrag\s+(\S+)/);
+       return match ? match[1] : null;
+    }
+
+    /**
+     * Format an outbound RTCIceCandidate for signaling. Firefox omits `ufrag <x>` from the
+     * candidate string while exposing it via `candidate.usernameFragment`; append it so the
+     * remote peer can reliably drop stale candidates across ICE restarts (RFC 8838 §10).
+     */
+    static formatOutboundCandidate(candidate) {
+       let line = candidate.candidate;
+       const ufrag = candidate.usernameFragment;
+       if (ufrag && !/\bufrag\s+\S+/.test(line)) {
+          line = `${line} ufrag ${ufrag}`;
+       }
+       return line;
+    }
+
+    /** Update remote SDP metadata (a=mid and a=ice-ufrag) after setRemoteDescription succeeds. */
+    updateRemoteSdpMetadata(sdp) {
+       this.remoteMid = Connection.extractSdpMid(sdp);
+       const ufrag = Connection.extractSdpUfrag(sdp);
+       if (ufrag) this.remoteUfrag = ufrag;
+    }
+
+    /** Reset per-generation trickle state when entering an ICE restart renegotiation. */
+    beginRenegotiation() {
+       this.previousRemoteUfrag = this.remoteUfrag;
+       this.renegotiating = true;
+       this.remoteDescriptionSet = false;
+       this.inboundCandidates = [];
+       this.endOfCandidatesBuffered = false;
+       this.endOfCandidatesEmitted = false;
+    }
+
+    /**
+     * RFC 8831 §6.5: only notify Unity that channels are open once BOTH local outbound and
+     * remote inbound DataChannels have reached readyState === "open".
+     */
+    notifyIfAllChannelsOpen(onReady) {
+       if (this.closing || this.channelsReadyEmitted) return;
+       const lu = this.local_unreliableDataChannel;
+       const lr = this.local_reliableDataChannel;
+       const ru = this.remote_unreliableDataChannel;
+       const rr = this.remote_reliableDataChannel;
+       if (lu && lu.readyState === "open"
+          && lr && lr.readyState === "open"
+          && ru && ru.readyState === "open"
+          && rr && rr.readyState === "open") {
+          this.channelsReadyEmitted = true;
+          this.recordDiag("channels_open");
+          onReady();
+       }
+    }
+
+    /**
+     * RFC 8831 §6.5 & §6.6: guard DataChannel readyState so sends never throw an uncaught
+     * InvalidStateError into WASM, and shed stale unreliable packets under SCTP backpressure.
+     */
+    sendOnChannel(channel, dataArray, isUnreliable) {
+       if (this.closing || !channel || channel.readyState !== "open") {
+          return false;
+       }
+       if (isUnreliable && channel.bufferedAmount >= 65536) {
+          return false;
+       }
+       try {
+          channel.send(dataArray);
+          return true;
+       } catch (e) {
+          this.recordDiag("channel_send_error", { unreliable: !!isUnreliable, error: String(e) });
+          console.warn("DataChannel send failed:", e);
+          return false;
+       }
     }
 
     /**
@@ -592,9 +692,23 @@ const Connection = class {
     receiveRemoteCandidate(candidate) {
        if (this.closing || this.peerConnection === null) return;
 
+       const isEnd = Connection.isEndOfCandidates(candidate);
+       const candUfrag = isEnd ? null : Connection.extractCandidateUfrag(candidate);
+
        if (!this.remoteDescriptionSet) {
+          // RFC 8838 §10 & §13: drop late Gen-1 end-of-candidates and candidates carrying the
+          // previous generation's ufrag while waiting for the new generation's remote SDP.
+          if (this.renegotiating && isEnd) {
+             this.recordDiag("remote_eoc_stale_dropped");
+             return;
+          }
+          if (!isEnd && this.previousRemoteUfrag && candUfrag === this.previousRemoteUfrag) {
+             this.recordDiag("remote_candidate_stale_dropped", { ufrag: candUfrag });
+             return;
+          }
+
           this.recordDiag("remote_candidate_buffered", Connection.summarizeCandidateLine(candidate));
-          if (Connection.isEndOfCandidates(candidate)) {
+          if (isEnd) {
              this.endOfCandidatesBuffered = true;
           } else {
              this.inboundCandidates.push(candidate);
@@ -613,6 +727,7 @@ const Connection = class {
      */
     markRemoteDescriptionSet() {
        this.remoteDescriptionSet = true;
+       this.renegotiating = false;
 
        const buffered = this.inboundCandidates;
        this.inboundCandidates = [];
@@ -635,11 +750,25 @@ const Connection = class {
        // the named m-line. Unlike Unity.WebRTC the browser accepts it, so the marker is a real
        // signal here rather than something to log and drop.
        const isEnd = Connection.isEndOfCandidates(candidate);
+       const candUfrag = isEnd ? null : Connection.extractCandidateUfrag(candidate);
+
+       // RFC 8838 §10: ignore late candidates from a superseded ICE generation.
+       if (!isEnd && this.remoteUfrag && candUfrag && candUfrag !== this.remoteUfrag) {
+          this.recordDiag("remote_candidate_stale_dropped", { ufrag: candUfrag, expectedUfrag: this.remoteUfrag });
+          return;
+       }
+
        this.recordDiag("remote_candidate_apply", Connection.summarizeCandidateLine(candidate));
 
-       const init = isEnd
-          ? { candidate: "", sdpMid: "0", sdpMLineIndex: 0 }
-          : { candidate: candidate, sdpMid: "0", sdpMLineIndex: 0 };
+       const init = {
+          candidate: isEnd ? "" : candidate,
+          sdpMid: this.remoteMid,
+          sdpMLineIndex: 0
+       };
+       const effectiveUfrag = (!isEnd && candUfrag) || this.remoteUfrag;
+       if (effectiveUfrag) {
+          init.usernameFragment = effectiveUfrag;
+       }
 
        const self = this;
        this.peerConnection.addIceCandidate(init).catch(function (error) {
@@ -1022,6 +1151,18 @@ function CreateClientConnection() {
       ordered: true
    });
 
+   const onClientChannelsReady = function () {
+      RemoteChannelsOpened_Client();
+   };
+
+   newConn.local_reliableDataChannel.onopen = function () {
+      newConn.notifyIfAllChannelsOpen(onClientChannelsReady);
+   };
+
+   newConn.local_unreliableDataChannel.onopen = function () {
+      newConn.notifyIfAllChannelsOpen(onClientChannelsReady);
+   };
+
    newConn.local_reliableDataChannel.onerror = function (event) {
       console.error(`ERROR - Local Reliable Channel\nType: ${event.type} Message: ${event.message}`);
       
@@ -1057,7 +1198,7 @@ function CreateClientConnection() {
          };
 
          channel.onopen = function () {
-            //console.log("Remote Unreliable Channel Opened");
+            newConn.notifyIfAllChannelsOpen(onClientChannelsReady);
          };
 
          channel.onclose = function () {
@@ -1083,7 +1224,7 @@ function CreateClientConnection() {
          };
 
          channel.onopen = function () {
-            //console.log("Remote Reliable Channel Opened");
+            newConn.notifyIfAllChannelsOpen(onClientChannelsReady);
          };
 
          channel.onclose = function () {
@@ -1095,9 +1236,7 @@ function CreateClientConnection() {
       }
 
       newConn.channelsOpened++;
-      if (newConn.channelsOpened === 2) {
-         RemoteChannelsOpened_Client();
-      }
+      newConn.notifyIfAllChannelsOpen(onClientChannelsReady);
    };
 
    // Each candidate is signalled the moment it appears rather than collected into the answer,
@@ -1117,9 +1256,10 @@ function CreateClientConnection() {
          return;
       }
 
+      const formattedCandidate = Connection.formatOutboundCandidate(candidate);
       newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, true));
-      console.log(`New local ICE candidate: ${candidate.candidate}`);
-      newConn.emitLocalCandidate(candidate.candidate);
+      console.log(`New local ICE candidate: ${formattedCandidate}`);
+      newConn.emitLocalCandidate(formattedCandidate);
    };
 
    newConn.peerConnection.onicecandidateerror = function (event) {
@@ -1209,6 +1349,18 @@ function CreateRemoteConnection(connectionID) {
       ordered: true
    });
 
+   const onServerChannelsReady = function () {
+      RemoteChannelsOpened_Server(connectionID);
+   };
+
+   newConn.local_reliableDataChannel.onopen = function () {
+      newConn.notifyIfAllChannelsOpen(onServerChannelsReady);
+   };
+
+   newConn.local_unreliableDataChannel.onopen = function () {
+      newConn.notifyIfAllChannelsOpen(onServerChannelsReady);
+   };
+
    newConn.local_reliableDataChannel.onerror = function (event) {
       console.error(`ERROR - Local Reliable Channel\nType: ${event.type} Message: ${event.message}`);
       if(!newConn.closing){
@@ -1242,7 +1394,7 @@ function CreateRemoteConnection(connectionID) {
          };
 
          channel.onopen = function () {
-            //console.log("Remote Unreliable Channel Opened");
+            newConn.notifyIfAllChannelsOpen(onServerChannelsReady);
          };
 
          channel.onclose = function () {
@@ -1268,7 +1420,7 @@ function CreateRemoteConnection(connectionID) {
          };
 
          channel.onopen = function () {
-            //console.log("Remote Reliable Channel Opened");
+            newConn.notifyIfAllChannelsOpen(onServerChannelsReady);
          };
 
          channel.onclose = function () {
@@ -1280,9 +1432,7 @@ function CreateRemoteConnection(connectionID) {
       }
 
       newConn.channelsOpened++;
-      if (newConn.channelsOpened === 2) {
-         RemoteChannelsOpened_Server(connectionID);
-      }
+      newConn.notifyIfAllChannelsOpen(onServerChannelsReady);
    };
 
    // Each candidate is signalled the moment it appears rather than collected into the offer,
@@ -1302,9 +1452,10 @@ function CreateRemoteConnection(connectionID) {
          return;
       }
 
+      const formattedCandidate = Connection.formatOutboundCandidate(candidate);
       newConn.recordDiag("local_candidate", Connection.summarizeLocalCandidate(candidate, true));
-      console.log(`ON SERVER -- New ICE candidate for remote connection: ${candidate.candidate}`);
-      newConn.emitLocalCandidate(candidate.candidate);
+      console.log(`ON SERVER -- New ICE candidate for remote connection: ${formattedCandidate}`);
+      newConn.emitLocalCandidate(formattedCandidate);
    };
 
    newConn.peerConnection.onicecandidateerror = function (event) {
@@ -1472,7 +1623,7 @@ function SendUnreliable_ToServer(dataPtr, dataSize) {
 
    if(ClientConnection) {
       if(!ClientConnection.closing) {
-         ClientConnection.local_unreliableDataChannel.send(dataArray);
+         ClientConnection.sendOnChannel(ClientConnection.local_unreliableDataChannel, dataArray, true);
       }else{
          console.error("Tried to send to closing connection");
       }
@@ -1488,7 +1639,7 @@ function SendUnreliable_ToClient(connectionID, dataPtr, dataSize) {
 
    if(RemoteConnections[connectionID]) {
       if(!RemoteConnections[connectionID].closing) {
-         RemoteConnections[connectionID].local_unreliableDataChannel.send(dataArray);
+         RemoteConnections[connectionID].sendOnChannel(RemoteConnections[connectionID].local_unreliableDataChannel, dataArray, true);
       }else{
          console.error("Tried to send to closing connection");
       }
@@ -1506,7 +1657,7 @@ function SendUnreliable_ToAllClients(dataPtr, dataSize) {
     for (let connectionID in RemoteConnections) {
       if(RemoteConnections[connectionID]) {
          if(!RemoteConnections[connectionID].closing) {
-            RemoteConnections[connectionID].local_unreliableDataChannel.send(dataArray);
+            RemoteConnections[connectionID].sendOnChannel(RemoteConnections[connectionID].local_unreliableDataChannel, dataArray, true);
          }else{
             console.error("Tried to send to closing connection");
          }
@@ -1525,7 +1676,7 @@ function SendReliable_ToServer(dataPtr, dataSize) {
 
    if(ClientConnection) {
       if(!ClientConnection.closing) {
-         ClientConnection.local_reliableDataChannel.send(dataArray);
+         ClientConnection.sendOnChannel(ClientConnection.local_reliableDataChannel, dataArray, false);
       }else{
          console.error("Tried to send to closing connection");
       }
@@ -1542,7 +1693,7 @@ function SendReliable_ToClient(connectionID, dataPtr, dataSize) {
 
    if(RemoteConnections[connectionID]) {
       if(!RemoteConnections[connectionID].closing) {
-         RemoteConnections[connectionID].local_reliableDataChannel.send(dataArray);
+         RemoteConnections[connectionID].sendOnChannel(RemoteConnections[connectionID].local_reliableDataChannel, dataArray, false);
       }else{
          console.error("Tried to send to closing connection");
       }
@@ -1560,7 +1711,7 @@ function SendReliable_ToAllClients(dataPtr, dataSize) {
     for (let connectionID in RemoteConnections) {
       if(RemoteConnections[connectionID]) {
          if(!RemoteConnections[connectionID].closing) {
-            RemoteConnections[connectionID].local_reliableDataChannel.send(dataArray);
+            RemoteConnections[connectionID].sendOnChannel(RemoteConnections[connectionID].local_reliableDataChannel, dataArray, false);
          }else{
             console.error("Tried to send to closing connection");
          }
@@ -1580,10 +1731,7 @@ function CreateOffer(connectionID, iceRestart) {
    const isRestart = iceRestart === 1;
 
    if (isRestart) {
-      conn.endOfCandidatesEmitted = false;
-      conn.remoteDescriptionSet = false;
-      conn.inboundCandidates = [];
-      conn.endOfCandidatesBuffered = false;
+      conn.beginRenegotiation();
       conn.recordDiag("ice_restart_offer_start", { attempt: conn.iceRestartCount });
    }
 
@@ -1648,6 +1796,7 @@ function HandleAnswer(connectionID, answerJSON) {
          //The client will already have trickled candidates at us - it starts gathering as soon as
          //it sets its own local description, which is before we ever see this answer. They were
          //buffered because there was nothing to attach them to; now there is.
+         conn.updateRemoteSdpMetadata(answerData.sdp);
          conn.markRemoteDescriptionSet();
 
          // If an ICE restart just completed signaling and ICE is still checking, arm the
@@ -1680,12 +1829,11 @@ function HandleOffer(offerJSON) {
 
    const isRenegotiation = conn.hasHandledOffer;
    conn.hasHandledOffer = true;
-   conn.endOfCandidatesEmitted = false;
    if (isRenegotiation) {
-      conn.remoteDescriptionSet = false;
-      conn.inboundCandidates = [];
-      conn.endOfCandidatesBuffered = false;
+      conn.beginRenegotiation();
       conn.recordDiag("ice_restart_offer_received");
+   } else {
+      conn.endOfCandidatesEmitted = false;
    }
 
    var offer = new RTCSessionDescription({
@@ -1699,6 +1847,7 @@ function HandleOffer(offerJSON) {
        //The host began gathering the moment it set its own local description, so its first
        //candidates can beat its offer's arrival here. Release them now that there is a remote
        //description to attach them to; from here the queue passes everything straight through.
+       conn.updateRemoteSdpMetadata(offerData.sdp);
        conn.markRemoteDescriptionSet();
 
        return peerConnection.createAnswer();
