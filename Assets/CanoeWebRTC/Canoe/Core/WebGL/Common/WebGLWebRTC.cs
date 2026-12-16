@@ -29,7 +29,9 @@ namespace FishNet.Transporting.CanoeWebRTC
             Action<string> respondToOfferCallback,
             Action<string> localIceCandidateCallback_Client,
             int filterLocalConnections,
-            int onlyAllowRelay
+            int onlyAllowRelay,
+            Action clientIceRestartRequestedCallback_Client,
+            int allowUrlOverrides
         );
 
         [DllImport("__Internal")]
@@ -44,7 +46,8 @@ namespace FishNet.Transporting.CanoeWebRTC
             int filterLocalConnections,
             int onlyAllowRelay,
             int maxIceRestarts,
-            int iceRestartDelayMs
+            int iceRestartDelayMs,
+            int allowUrlOverrides
         );
 
 
@@ -116,7 +119,9 @@ namespace FishNet.Transporting.CanoeWebRTC
             Action<string> respondToOfferCallback,
             Action<string> localIceCandidateCallback_Client,
             int filterLocalConnections,
-            int onlyAllowRelay)
+            int onlyAllowRelay,
+            Action clientIceRestartRequestedCallback_Client,
+            int allowUrlOverrides)
         {
             RegisterClientCallbacks(
                 remoteChannelClosedCallback_Client,
@@ -126,7 +131,9 @@ namespace FishNet.Transporting.CanoeWebRTC
                 respondToOfferCallback,
                 localIceCandidateCallback_Client,
                 filterLocalConnections,
-                onlyAllowRelay
+                onlyAllowRelay,
+                clientIceRestartRequestedCallback_Client,
+                allowUrlOverrides
             );
         }
 
@@ -141,7 +148,8 @@ namespace FishNet.Transporting.CanoeWebRTC
         int filterLocalConnections,
         int onlyAllowRelay,
         int maxIceRestarts,
-        int iceRestartDelayMs)
+        int iceRestartDelayMs,
+        int allowUrlOverrides)
         {
             RegisterServerCallbacks(
                 remoteChannelClosedCallback_Server,
@@ -154,7 +162,8 @@ namespace FishNet.Transporting.CanoeWebRTC
                 filterLocalConnections,
                 onlyAllowRelay,
                 maxIceRestarts,
-                iceRestartDelayMs
+                iceRestartDelayMs,
+                allowUrlOverrides
             );
         }
 

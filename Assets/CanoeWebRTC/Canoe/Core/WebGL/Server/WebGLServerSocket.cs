@@ -32,9 +32,8 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
         [MonoPInvokeCallback(typeof(Action<int, IntPtr, int>))]
         private static void ReliableMessageReceivedCallback_Server(int connectionID, IntPtr dataPtr, int dataSize)
         {
-            //Debug.Log($"Server: Reliable message received for connection ID {connectionID}");
-
-            if (dataSize > Instance.mtu)
+            // RFC 8841 §6.2: Reliable SCTP messages may exceed the unreliable path MTU up to max-message-size.
+            if (dataSize > CanoeWebRTC.Rfc8841DefaultReliableMaxMessageSize)
             {
                 Instance.CloseConnection(connectionID);
             }
@@ -50,9 +49,8 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
         [MonoPInvokeCallback(typeof(Action<int, IntPtr, int>))]
         private static void UnreliableMessageReceivedCallback_Server(int connectionID, IntPtr dataPtr, int dataSize)
         {
-            //Debug.Log($"Server: Unreliable message received for connection ID {connectionID}");
-
-            if (dataSize > Instance.mtu)
+            // RFC 8261 §5: Unreliable datagrams are bounded by the safe SCTP-over-DTLS path MTU.
+            if (dataSize > CanoeWebRTC.Rfc8261SafeMaxMtu)
             {
                 Instance.CloseConnection(connectionID);
             }
@@ -111,9 +109,6 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
 
             base.SetConnectionState(LocalConnectionState.Starting, true);
 
-
-            WebGLWebRTC._RegisterICEServers(ICEServer.GetFullString());
-
             WebGLWebRTC.InitializeServerCallbacks(
                 RemoteChannelClosedCallback_Server,
                 RemoteChannelOpenedCallback_Server,
@@ -125,8 +120,11 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 (CanoeWebRTC._filterLocalConnections ? 1 : 0),
                 (CanoeWebRTC._onlyAllowRelay ? 1 : 0),
                 CanoeWebRTC._maxIceRestarts,
-                CanoeWebRTC._iceRestartDelayMs
+                CanoeWebRTC._iceRestartDelayMs,
+                (Debug.isDebugBuild ? 1 : 0)
             );
+
+            WebGLWebRTC._RegisterICEServers(ICEServer.GetFullString());
 
 
 
@@ -215,24 +213,25 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
 
                     int connectionID = outgoing.ConnectionID;
                     byte[] data = outgoing.Data;
+                    int length = outgoing.Length;
                     byte channelID = outgoing.Channel;
 
 
-                    //If over the MTU.
-                    if (outgoing.Channel == (byte)Channel.Unreliable && data.Length > base.mtu)
+                    //If over the RFC 8261 §5 safe unreliable MTU.
+                    if (outgoing.Channel == (byte)Channel.Unreliable && length > CanoeWebRTC.Rfc8261SafeMaxMtu)
                     {
-                        base.t.NetworkManager.LogWarning($"Server is sending of {data.Length} length on the unreliable channel, while the MTU is only {base.mtu}. The channel has been changed to reliable for this send.");
+                        base.t.NetworkManager.LogWarning($"Server is sending of {length} length on the unreliable channel, while the safe MTU is {CanoeWebRTC.Rfc8261SafeMaxMtu}. The channel has been changed to reliable for this send.");
                         channelID = (byte)Channel.Reliable;
                     }
 
 
                     if (connectionID == NetworkConnection.UNSET_CLIENTID_VALUE)
                     {
-                        SendToAll(channelID, data);
+                        SendToAll(channelID, data, length);
                     }
                     else
                     {
-                        SendToOne(connectionID, channelID, data);
+                        SendToOne(connectionID, channelID, data, length);
                     }
 
                     outgoing.Dispose();
@@ -340,7 +339,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
 
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SendToOne(int connID, byte channelID, byte[] data)
+        public void SendToOne(int connID, byte channelID, byte[] data, int length)
         {
             if (channelID == (byte)Channel.Reliable)
             {
@@ -348,7 +347,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 try
                 {
                     IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                    WebGLWebRTC.SendReliableToClient(connID, dataPtr, data.Length);
+                    WebGLWebRTC.SendReliableToClient(connID, dataPtr, length);
                 }
                 finally
                 {
@@ -361,7 +360,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 try
                 {
                     IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                    WebGLWebRTC.SendUnreliableToClient(connID, dataPtr, data.Length);
+                    WebGLWebRTC.SendUnreliableToClient(connID, dataPtr, length);
                 }
                 finally
                 {
@@ -372,7 +371,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SendToAll(byte channelID, byte[] data)
+        public void SendToAll(byte channelID, byte[] data, int length)
         {
             if (channelID == (byte)Channel.Reliable)
             {
@@ -381,7 +380,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 try
                 {
                     IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                    WebGLWebRTC.SendReliableToAllClients(dataPtr, data.Length);
+                    WebGLWebRTC.SendReliableToAllClients(dataPtr, length);
                 }
                 finally
                 {
@@ -395,7 +394,7 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                 try
                 {
                     IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                    WebGLWebRTC.SendUnreliableToAllClients(dataPtr, data.Length);
+                    WebGLWebRTC.SendUnreliableToAllClients(dataPtr, length);
                 }
                 finally
                 {

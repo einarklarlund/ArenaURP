@@ -122,14 +122,15 @@ namespace FishNet.Transporting.CanoeWebRTC.Server
                     Packet outgoing = base._outgoing.Dequeue();
 
                     int connectionID = outgoing.ConnectionID;
-                    byte[] data = outgoing.Data;
+                    byte[] data = new byte[outgoing.Length];
+                    System.Buffer.BlockCopy(outgoing.Data, 0, data, 0, outgoing.Length);
                     byte channelID = outgoing.Channel;
 
 
-                    //If over the MTU.
-                    if (outgoing.Channel == (byte)Channel.Unreliable && data.Length > base.mtu)
+                    //If over the RFC 8261 §5 safe unreliable MTU.
+                    if (outgoing.Channel == (byte)Channel.Unreliable && outgoing.Length > CanoeWebRTC.Rfc8261SafeMaxMtu)
                     {
-                        base.t.NetworkManager.LogWarning($"<color=#FFA500>[Server]</color> is sending of {data.Length} length on the unreliable channel, while the MTU is only {base.mtu}. The channel has been changed to reliable for this send.");
+                        base.t.NetworkManager.LogWarning($"<color=#FFA500>[Server]</color> is sending of {outgoing.Length} length on the unreliable channel, while the safe MTU is {CanoeWebRTC.Rfc8261SafeMaxMtu}. The channel has been changed to reliable for this send.");
                         channelID = (byte)Channel.Reliable;
                     }
 

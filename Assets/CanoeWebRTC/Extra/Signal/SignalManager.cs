@@ -34,6 +34,9 @@ public class SignalManager : MonoBehaviour
     private const byte ping = 0x07;
     private const byte trickleToClient = 0x08; //host->client candidate; [tok] outbound, int32 connectionId inbound
     private const byte trickleToHost = 0x09;   //client->host candidate; [tok] outbound, int32 connectionId inbound
+    //0x0A is retired (formerly over-WebSocket diagnostics before HTTPS telemetry). Do not reuse.
+    private const byte requestIceRestart = 0x0B; //client->host RFC 8445 §9.1.1.1 ICE restart request
+    private const int MaxHostActiveRoutes = 32;
 
     private static SimpleWebClient client;
 
@@ -102,6 +105,7 @@ public class SignalManager : MonoBehaviour
         //knowing anything about sessions or opcodes.
         CanoeWebRTC.OnLocalIceCandidate += HandleLocalIceCandidate;
         CanoeWebRTC.OnIceRestartRequested += HandleIceRestartRequested;
+        CanoeWebRTC.OnClientIceRestartRequested += HandleClientIceRestartRequested;
         CanoeWebRTC.OnConnectionClosed += HandleConnectionClosed;
         CanoeWebRTC.SetTelemetryUrl(ResolveTelemetryUrl());
 
@@ -126,24 +130,53 @@ public class SignalManager : MonoBehaviour
         return $"{scheme}://{signalUri.Host}{portPart}/telemetry/webrtc";
     }
 
-#if UNITY_WEBGL && !UNITY_EDITOR
-    private void ApplyWebGLUrlOverrides()
+    /// <summary>
+    /// RFC 8827 §5.2-5.3: signaling and telemetry URL query overrides are restricted to
+    /// development/debug builds so crafted links in production cannot redirect SDP signaling
+    /// (breaking DTLS fingerprint trust) or downgrade HTTPS pages to plaintext remote ws://.
+    /// </summary>
+    public static void TryApplyWebGLUrlOverrides(string pageUrl, bool isDebugBuild, ref string signalAddress, ref string telemetryUrl)
     {
-        string url = Application.absoluteURL;
-        if (UrlQuery.TryGet(url, "signal", out string signalOverride)
+        if (!isDebugBuild || string.IsNullOrEmpty(pageUrl))
+            return;
+
+        bool pageIsHttps = Uri.TryCreate(pageUrl, UriKind.Absolute, out Uri pageUri)
+            && string.Equals(pageUri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+
+        if (UrlQuery.TryGet(pageUrl, "signal", out string signalOverride)
             && Uri.TryCreate(signalOverride, UriKind.Absolute, out Uri sUri)
             && (sUri.Scheme == "ws" || sUri.Scheme == "wss"))
         {
-            SignalAddress = signalOverride;
-            Debug.Log($"<color=cyan>[Signal]</color> Using URL-overridden signal address: {SignalAddress}");
+            if (pageIsHttps && sUri.Scheme == "ws" && !sUri.IsLoopback)
+            {
+                Debug.LogWarning($"<color=cyan>[Signal]</color> Rejected insecure ws:// signal override from https:// page: {signalOverride}");
+            }
+            else
+            {
+                signalAddress = signalOverride;
+                Debug.Log($"<color=cyan>[Signal]</color> Using URL-overridden signal address: {signalAddress}");
+            }
         }
 
-        if (UrlQuery.TryGet(url, "telemetry", out string telemetryOverride)
+        if (UrlQuery.TryGet(pageUrl, "telemetry", out string telemetryOverride)
             && Uri.TryCreate(telemetryOverride, UriKind.Absolute, out Uri tUri)
             && (tUri.Scheme == "http" || tUri.Scheme == "https"))
         {
-            TelemetryUrl = telemetryOverride;
+            if (pageIsHttps && tUri.Scheme == "http" && !tUri.IsLoopback)
+            {
+                Debug.LogWarning($"<color=cyan>[Signal]</color> Rejected insecure http:// telemetry override from https:// page: {telemetryOverride}");
+            }
+            else
+            {
+                telemetryUrl = telemetryOverride;
+            }
         }
+    }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private void ApplyWebGLUrlOverrides()
+    {
+        TryApplyWebGLUrlOverrides(Application.absoluteURL, Debug.isDebugBuild, ref SignalAddress, ref TelemetryUrl);
     }
 #endif
 
@@ -200,6 +233,7 @@ public class SignalManager : MonoBehaviour
         IsSignalConnected = false;
         CanoeWebRTC.OnLocalIceCandidate -= HandleLocalIceCandidate;
         CanoeWebRTC.OnIceRestartRequested -= HandleIceRestartRequested;
+        CanoeWebRTC.OnClientIceRestartRequested -= HandleClientIceRestartRequested;
         CanoeWebRTC.OnConnectionClosed -= HandleConnectionClosed;
 
         client.Disconnect();
@@ -249,6 +283,13 @@ public class SignalManager : MonoBehaviour
         }
 
         pendingSessionTokens.Remove(SignalID);
+
+        // RFC 8826 §4.1: bound host-side RTCPeerConnection allocations against join floods.
+        if (trickleRoutes.Count >= MaxHostActiveRoutes)
+        {
+            Debug.LogWarning($"<color=cyan>[Signal]</color> Ignoring join attempt from {SignalID}: host active route cap ({MaxHostActiveRoutes}) reached.");
+            return;
+        }
 
         int connectionID = CanoeWebRTC.CreateNewRemoteConnection();
 
@@ -313,6 +354,24 @@ public class SignalManager : MonoBehaviour
     private void HandleConnectionClosed(int connectionID)
     {
         trickleRoutes.Remove(connectionID);
+    }
+
+    //Client-side RFC 8445 §9.1.1.1 ICE restart request: asks the host to send a fresh restart offer
+    //on the existing signaling session (`0x0B [tok]`).
+    private void HandleClientIceRestartRequested()
+    {
+        if (!trickleRoutes.TryGetValue(clientRouteID, out TrickleRoute route))
+        {
+            Debug.LogWarning("<color=cyan>[Signal]</color> No signaling route for client; cannot request ICE restart.");
+            return;
+        }
+
+        byte[] payload = new byte[sizeof(byte) + SessionToken.ByteLength(route.sessionToken)];
+        payload[0] = requestIceRestart;
+        SessionToken.Write(route.sessionToken, payload, sizeof(byte));
+
+        Debug.Log("<color=cyan>[Signal]</color> Requesting host-initiated ICE restart.");
+        client.Send(new ArraySegment<byte>(payload));
     }
 
     //`0x04 int32 targetClientSignalId int32 connectionId [tok] sdp...` - the host echoes the token
@@ -609,6 +668,15 @@ public class SignalManager : MonoBehaviour
                 //id is what says which of our peer connections this candidate belongs to.
                 TrickledICE inboundForHost = TrickledICE.DeserializeToPeer(trickleBody(data));
                 CanoeWebRTC.AddRemoteCandidateToServer(inboundForHost.connectionId, inboundForHost.candidate);
+
+                break;
+
+            case requestIceRestart:
+                //`0x0B int32 connectionId` - a client's peer connection hit ICE/connection failure
+                //and is asking us (the host) to trigger an RFC 8445 §9.1.1.1 ICE restart offer.
+                int restartConnID = BitConverter.ToInt32(data.Array, data.Offset + 1);
+                Debug.Log($"<color=cyan>[Signal]</color> Client on connection {restartConnID} requested an ICE restart.");
+                HandleIceRestartRequested(restartConnID);
 
                 break;
 

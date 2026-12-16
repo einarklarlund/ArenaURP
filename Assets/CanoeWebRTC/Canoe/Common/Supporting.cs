@@ -7,7 +7,7 @@ namespace FishNet.Transporting.CanoeWebRTC
     //same thing as fishnet but without creating a double minimum length
     public static class CustomByteArrayPool
     {
-
+        private const int MaxPooledBufferSize = 1200;
         private static Queue<byte[]> _byteArrays = new Queue<byte[]>();
 
 
@@ -15,14 +15,20 @@ namespace FishNet.Transporting.CanoeWebRTC
         {
             byte[] result = null;
 
-            if (_byteArrays.Count > 0)
-                result = _byteArrays.Dequeue();
+            while (_byteArrays.Count > 0)
+            {
+                byte[] candidate = _byteArrays.Dequeue();
+                // Avoid returning an oversized pooled buffer for small unreliable datagrams (RFC 8261 §5).
+                if (candidate.Length > MaxPooledBufferSize && minimumLength <= MaxPooledBufferSize)
+                    continue;
+                result = candidate;
+                break;
+            }
 
-            int doubleMinimumLength = (minimumLength);
             if (result == null)
-                result = new byte[doubleMinimumLength];
+                result = new byte[minimumLength];
             else if (result.Length < minimumLength)
-                Array.Resize(ref result, doubleMinimumLength);
+                Array.Resize(ref result, minimumLength);
 
 
             return result;
@@ -31,7 +37,8 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         public static void Store(byte[] buffer)
         {
-
+            if (buffer == null || buffer.Length > MaxPooledBufferSize)
+                return;
             if (_byteArrays.Count > 300)
                 return;
             _byteArrays.Enqueue(buffer);
@@ -326,26 +333,26 @@ namespace FishNet.Transporting.CanoeWebRTC
     {
         public readonly int ConnectionID;
         public readonly byte[] Data;
+        public readonly int Length;
         public readonly byte Channel;
 
         public Packet(int connectionID, byte[] segment, byte channel)
         {
             ConnectionID = connectionID;
             Data = segment;
+            Length = segment != null ? segment.Length : 0;
             Channel = channel;
         }
 
         public Packet(int connectionID, ArraySegment<byte> segment, byte channel, int mtu)
         {
-
-            int arraySize = Math.Max(segment.Count + sizeof(ushort), mtu);
-            Data = CustomByteArrayPool.Retrieve(arraySize);
+            int exactSize = segment.Count + sizeof(ushort);
+            Data = CustomByteArrayPool.Retrieve(exactSize);
+            Length = exactSize;
 
             ushort originalDataLength = (ushort)segment.Count;
-            Data[0] = (byte)(originalDataLength & 0xFF);     
-            Data[1] = (byte)((originalDataLength >> 8) & 0xFF); 
-
-
+            Data[0] = (byte)(originalDataLength & 0xFF);
+            Data[1] = (byte)((originalDataLength >> 8) & 0xFF);
 
             Buffer.BlockCopy(segment.Array, segment.Offset, Data, sizeof(ushort), segment.Count);
             ConnectionID = connectionID;

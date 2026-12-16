@@ -55,6 +55,12 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
             CanoeWebRTC.RaiseLocalIceCandidate(-1, candidate ?? TrickledICE.EndOfCandidates);
         }
 
+        [MonoPInvokeCallback(typeof(Action))]
+        private static void OnClientIceRestartRequested()
+        {
+            CanoeWebRTC.RaiseClientIceRestartRequested();
+        }
+
         [MonoPInvokeCallback(typeof(Action<IntPtr, int>))]
         private static void OnUnreliableMessageReceived(IntPtr dataPtr, int dataSize)
         {
@@ -96,8 +102,6 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
 
             base.SetConnectionState(LocalConnectionState.Starting, false);
 
-            WebGLWebRTC._RegisterICEServers(ICEServer.GetFullString());
-
             WebGLWebRTC.InitializeClientCallbacks(
                 OnRemoteChannelClosed,
                 OnRemoteChannelOpened,
@@ -106,8 +110,12 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
                 RespondToOfferCallback,
                 OnLocalIceCandidate,
                 (CanoeWebRTC._filterLocalConnections ? 1 : 0),
-                (CanoeWebRTC._onlyAllowRelay ? 1 : 0)
+                (CanoeWebRTC._onlyAllowRelay ? 1 : 0),
+                OnClientIceRestartRequested,
+                (Debug.isDebugBuild ? 1 : 0)
             );
+
+            WebGLWebRTC._RegisterICEServers(ICEServer.GetFullString());
 
             WebGLWebRTC.CreateClient();
 
@@ -159,17 +167,18 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
                     Packet outgoing = base._outgoing.Dequeue();
 
                     byte[] data = outgoing.Data;
+                    int length = outgoing.Length;
                     byte channelID = outgoing.Channel;
 
 
-                    //If over the MTU.
-                    if (outgoing.Channel == (byte)Channel.Unreliable && data.Length > base.mtu)
+                    //If over the RFC 8261 §5 safe unreliable MTU.
+                    if (outgoing.Channel == (byte)Channel.Unreliable && length > CanoeWebRTC.Rfc8261SafeMaxMtu)
                     {
-                        InstanceFinder.NetworkManager.LogWarning($"<color=#77DD77>[Client]</color> Client is sending of {data.Length} length on the unreliable channel, while the MTU is only {base.mtu}. The channel has been changed to reliable for this send.");
+                        InstanceFinder.NetworkManager.LogWarning($"<color=#77DD77>[Client]</color> Client is sending of {length} length on the unreliable channel, while the safe MTU is {CanoeWebRTC.Rfc8261SafeMaxMtu}. The channel has been changed to reliable for this send.");
                         channelID = (byte)Channel.Reliable;
                     }
 
-                    SendToServer(channelID, data);
+                    SendToServer(channelID, data, length);
 
                     outgoing.Dispose();
 
@@ -218,18 +227,18 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SendToServer(byte channelID, byte[] data)
+        public void SendToServer(byte channelID, byte[] data, int length)
         {
 
             if (channelID == (byte)Channel.Reliable)
             {
 
-                SendReliableData(data);
+                SendReliableData(data, length);
             }
             else
             {
 
-                SendUnreliableData(data);
+                SendUnreliableData(data, length);
 
             }
         }
@@ -284,13 +293,13 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
 
 
 
-        public void SendUnreliableData(byte[] data)
+        public void SendUnreliableData(byte[] data, int length)
         {
             GCHandle dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
             try
             {
                 IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                WebGLWebRTC.SendUnreliableToServer(dataPtr, data.Length);
+                WebGLWebRTC.SendUnreliableToServer(dataPtr, length);
             }
             finally
             {
@@ -298,13 +307,13 @@ namespace FishNet.Transporting.CanoeWebRTC.Client
             }
         }
 
-        public void SendReliableData(byte[] data)
+        public void SendReliableData(byte[] data, int length)
         {
             GCHandle dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
             try
             {
                 IntPtr dataPtr = dataHandle.AddrOfPinnedObject();
-                WebGLWebRTC.SendReliableToServer(dataPtr, data.Length);
+                WebGLWebRTC.SendReliableToServer(dataPtr, length);
             }
             finally
             {

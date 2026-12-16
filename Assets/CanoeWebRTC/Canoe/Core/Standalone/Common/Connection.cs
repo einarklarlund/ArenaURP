@@ -42,15 +42,21 @@ namespace FishNet.Transporting.CanoeWebRTC
         private bool _endOfCandidatesEmitted;
         private bool _hasHandledOffer;
         private bool _everConnected;
+        private bool _channelsReadyEmitted;
         private int _iceRestartCount;
         private bool _iceRestartInFlight;
+        private bool _clientRestartRequested;
+        private Timer _clientRestartGraceTimer;
 
-        // RFC 8829 §5.2.1 (a=mid) and RFC 8838 §10/§13 (ICE generation isolation across restarts).
+        // RFC 8829 §5.2.1 (a=mid), RFC 8838 §10/§13 (ICE generation isolation),
+        // and RFC 8841 §6.1-6.2 (a=max-message-size).
         private string _remoteMid = "0";
         private string _remoteUfrag;
         private string _previousRemoteUfrag;
+        private int _remoteMaxMessageSize = CanoeWebRTC.Rfc8841DefaultReliableMaxMessageSize;
         private bool _renegotiating;
         private const ulong UnreliableMaxBufferedBytes = 64 * 1024;
+        private const ulong ReliableHighWaterBytes = 256 * 1024;
 
         public ClientSocket _clientSocket;
         public ServerSocket _serverSocket;
@@ -105,29 +111,45 @@ namespace FishNet.Transporting.CanoeWebRTC
 
             localConnection.SetConfiguration(ref configuration);
 
-            // Set up the data channel for the local connection
+            // RFC 8831 §6.2 & RFC 8832 §4: two pre-negotiated bidirectional channels (id 0/1) eliminate
+            // redundant unidirectional DCEP channels and avoid DCEP handshake RTT.
             unreliableDataChannel = localConnection.CreateDataChannel("Unreliable", new RTCDataChannelInit()
             {
                 ordered = false,
-                maxRetransmits = 0
+                maxRetransmits = 0,
+                negotiated = true,
+                id = 0
             });
 
             reliableDataChannel = localConnection.CreateDataChannel("Reliable", new RTCDataChannelInit()
             {
-                ordered = true
+                ordered = true,
+                negotiated = true,
+                id = 1
             });
 
-            //reliableDataChannel.OnOpen = () => Debug.Log($"reliable channel opened on {ID}");
-            //reliableDataChannel.OnClose = () => Debug.Log($"reliable channel CLOSED on {ID}");
-            //unreliableDataChannel.OnOpen = () => Debug.Log($"unreliable channel opened on {ID}");
-            //unreliableDataChannel.OnClose = () => Debug.Log($"unreliable channel CLOSED on {ID}");
-
+            unreliableDataChannel.OnMessage = ReceiveUnreliableMessage;
+            reliableDataChannel.OnMessage = ReceiveReliableMessage;
+            unreliableDataChannel.OnOpen = TryNotifyChannelsOpen;
+            reliableDataChannel.OnOpen = TryNotifyChannelsOpen;
+            unreliableDataChannel.OnClose = () =>
+            {
+                InstanceFinder.NetworkManager.Log($"{debugHeader} Unreliable Channel Closed");
+                if (!closing)
+                    RemoteChannelsClosed();
+            };
+            reliableDataChannel.OnClose = () =>
+            {
+                InstanceFinder.NetworkManager.Log($"{debugHeader} Reliable Channel Closed");
+                if (!closing)
+                    RemoteChannelsClosed();
+            };
 
             reliableDataChannel.OnError = (e) => HandleChannelError("Local Reliable", e);
             unreliableDataChannel.OnError = (e) => HandleChannelError("Local Unreliable", e);
 
 
-            // Set up the remote connection to handle incoming data channels
+            // Fallback handler if a peer ever opens a legacy DCEP channel.
             localConnection.OnDataChannel = (RTCDataChannel channel) =>
             {
 
@@ -138,10 +160,7 @@ namespace FishNet.Transporting.CanoeWebRTC
                     channel.OnMessage = ReceiveUnreliableMessage;
                     channel.OnError = (e) => HandleChannelError("Remote Unreliable", e);
 
-                    channel.OnOpen = () =>
-                    {
-                        InstanceFinder.NetworkManager.Log($"{debugHeader} Remote Unreliable Channel Opened");
-                    };
+                    channel.OnOpen = TryNotifyChannelsOpen;
                     channel.OnClose = () =>
                     {
                         InstanceFinder.NetworkManager.Log($"{debugHeader} Remote Unreliable Channel Closed");
@@ -156,11 +175,7 @@ namespace FishNet.Transporting.CanoeWebRTC
                     channel.OnMessage = ReceiveReliableMessage;
                     channel.OnError = (e) => HandleChannelError("Remote Reliable", e);
 
-                    //these never go off for some reason.. but I guess it makes sense? its opening remotely so yea
-                    channel.OnOpen = () =>
-                    {
-                        InstanceFinder.NetworkManager.Log($"{debugHeader} Remote Reliable Channel Opened");
-                    };
+                    channel.OnOpen = TryNotifyChannelsOpen;
                     channel.OnClose = () =>
                     {
                         InstanceFinder.NetworkManager.Log($"{debugHeader} Remote Reliable Channel Closed");
@@ -170,11 +185,7 @@ namespace FishNet.Transporting.CanoeWebRTC
                 }
 
                 currentRemoteChannels++;
-                if (currentRemoteChannels == 2)
-                {
-                    RemoteChannelsOpened();
-                }
-
+                TryNotifyChannelsOpen();
             };
 
             //Handle new ICE candidates generated locally. Each one is signalled the moment it
@@ -192,9 +203,10 @@ namespace FishNet.Transporting.CanoeWebRTC
                 if (!ShouldTrickle(candidate))
                     return;
 
-                Debug.Log($"{debugHeader} New local ICE candidate: {candidate.Candidate}");
+                string formatted = FormatOutboundCandidate(candidate);
+                Debug.Log($"{debugHeader} New local ICE candidate: {formatted}");
 
-                CanoeWebRTC.RaiseLocalIceCandidate(ConnectionID, candidate.Candidate);
+                CanoeWebRTC.RaiseLocalIceCandidate(ConnectionID, formatted);
             };
 
             localConnection.OnIceGatheringStateChange = (RTCIceGatheringState state) =>
@@ -206,6 +218,13 @@ namespace FishNet.Transporting.CanoeWebRTC
             localConnection.OnIceConnectionChange = (RTCIceConnectionState state) =>
             {
                 InstanceFinder.NetworkManager.Log($"{debugHeader} ICE Connection State changed to: <b><i><color=#DDA0DD>{state}</color></i></b>");
+                if (state == RTCIceConnectionState.Failed && !closing)
+                {
+                    if (ConnectionID != -1)
+                        TryRequestIceRestart("ice_failed");
+                    else
+                        TryRequestClientIceRestart();
+                }
             };
 
             localConnection.OnConnectionStateChange = (RTCPeerConnectionState state) =>
@@ -217,10 +236,15 @@ namespace FishNet.Transporting.CanoeWebRTC
                     _everConnected = true;
                     _iceRestartInFlight = false;
                     _iceRestartCount = 0;
+                    _clientRestartRequested = false;
+                    ClearClientRestartGraceTimer();
                 }
                 else if (state == RTCPeerConnectionState.Failed)
                 {
                     if (!closing && ConnectionID != -1 && TryRequestIceRestart("connection_failed"))
+                        return;
+
+                    if (!closing && ConnectionID == -1 && TryRequestClientIceRestart())
                         return;
 
                     if (!closing)
@@ -274,11 +298,48 @@ namespace FishNet.Transporting.CanoeWebRTC
             inboundCandidates.Reset();
         }
 
+        private void TryNotifyChannelsOpen()
+        {
+            if (closing || _channelsReadyEmitted)
+                return;
+            if (unreliableDataChannel != null && unreliableDataChannel.ReadyState == RTCDataChannelState.Open
+                && reliableDataChannel != null && reliableDataChannel.ReadyState == RTCDataChannelState.Open)
+            {
+                _channelsReadyEmitted = true;
+                RemoteChannelsOpened();
+            }
+        }
+
+        private bool TryRequestClientIceRestart()
+        {
+            if (closing || ConnectionID != -1 || !_hasHandledOffer || _clientRestartRequested)
+                return false;
+
+            _clientRestartRequested = true;
+            InstanceFinder.NetworkManager.Log($"{debugHeader} Connection failed; requesting host-initiated ICE restart and holding grace window.");
+            CanoeWebRTC.RaiseClientIceRestartRequested();
+            ClearClientRestartGraceTimer();
+            _clientRestartGraceTimer = new Timer(_ =>
+            {
+                if (!closing && localConnection != null && localConnection.ConnectionState != RTCPeerConnectionState.Connected)
+                    RemoteChannelsClosed();
+            }, null, 8000, Timeout.Infinite);
+            return true;
+        }
+
+        private void ClearClientRestartGraceTimer()
+        {
+            _clientRestartGraceTimer?.Dispose();
+            _clientRestartGraceTimer = null;
+        }
+
         public void PrepareForRemoteOffer()
         {
             bool isRenegotiation = _hasHandledOffer;
             _hasHandledOffer = true;
             _endOfCandidatesEmitted = false;
+            _clientRestartRequested = false;
+            ClearClientRestartGraceTimer();
             if (isRenegotiation)
             {
                 _previousRemoteUfrag = _remoteUfrag;
@@ -293,6 +354,65 @@ namespace FishNet.Transporting.CanoeWebRTC
             string ufrag = ExtractSdpUfrag(sdp);
             if (!string.IsNullOrEmpty(ufrag))
                 _remoteUfrag = ufrag;
+            _remoteMaxMessageSize = ExtractSdpMaxMessageSize(sdp);
+        }
+
+        public static int ExtractSdpMaxMessageSize(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp))
+                return CanoeWebRTC.Rfc8841DefaultReliableMaxMessageSize;
+            Match match = Regex.Match(sdp, @"^a=max-message-size:(\d+)", RegexOptions.Multiline);
+            if (match.Success && int.TryParse(match.Groups[1].Value, out int parsed) && parsed >= 0)
+                return parsed;
+            return CanoeWebRTC.Rfc8841DefaultReliableMaxMessageSize;
+        }
+
+        [Serializable]
+        private struct CandidateEnvelope
+        {
+            public string candidate;
+            public string sdpMid;
+            public int sdpMLineIndex;
+        }
+
+        private static string FormatOutboundCandidate(RTCIceCandidate candidate)
+        {
+            string line = candidate.Candidate ?? "";
+            string ufrag = candidate.UserNameFragment;
+            if (!string.IsNullOrEmpty(ufrag) && !Regex.IsMatch(line, @"\bufrag\s+\S+"))
+                line = $"{line} ufrag {ufrag}";
+            return JsonUtility.ToJson(new CandidateEnvelope
+            {
+                candidate = line,
+                sdpMid = string.IsNullOrEmpty(candidate.SdpMid) ? "0" : candidate.SdpMid,
+                sdpMLineIndex = candidate.SdpMLineIndex ?? 0
+            });
+        }
+
+        private static void ParseInboundCandidate(string raw, out string candidateLine, out string sdpMid, out int? sdpMLineIndex)
+        {
+            candidateLine = raw ?? "";
+            sdpMid = null;
+            sdpMLineIndex = null;
+            string trimmed = candidateLine.Trim();
+            if (trimmed.Length == 0 || trimmed[0] != '{')
+                return;
+
+            try
+            {
+                CandidateEnvelope env = JsonUtility.FromJson<CandidateEnvelope>(trimmed);
+                if (env.candidate != null)
+                {
+                    candidateLine = env.candidate;
+                    if (!string.IsNullOrEmpty(env.sdpMid))
+                        sdpMid = env.sdpMid;
+                    sdpMLineIndex = env.sdpMLineIndex;
+                }
+            }
+            catch
+            {
+                // Fall back to raw candidate line.
+            }
         }
 
         private static string ExtractSdpMid(string sdp)
@@ -377,13 +497,14 @@ namespace FishNet.Transporting.CanoeWebRTC
         /// A candidate the remote peer trickled to us. Applied at once if this connection already
         /// has a remote description, otherwise buffered until it does (ADR 0011).
         /// </summary>
-        public void ReceiveRemoteCandidate(string candidate)
+        public void ReceiveRemoteCandidate(string rawCandidate)
         {
             if (closing || localConnection == null)
                 return;
 
-            bool isEnd = InboundCandidateQueue.IsEndOfCandidates(candidate);
-            string candUfrag = isEnd ? null : ExtractCandidateUfrag(candidate);
+            ParseInboundCandidate(rawCandidate, out string candLine, out _, out _);
+            bool isEnd = InboundCandidateQueue.IsEndOfCandidates(candLine);
+            string candUfrag = isEnd ? null : ExtractCandidateUfrag(candLine);
 
             if (_renegotiating)
             {
@@ -393,8 +514,8 @@ namespace FishNet.Transporting.CanoeWebRTC
                     return;
             }
 
-            if (inboundCandidates.TryApplyNow(candidate))
-                ApplyRemoteCandidate(candidate);
+            if (inboundCandidates.TryApplyNow(rawCandidate))
+                ApplyRemoteCandidate(rawCandidate);
         }
 
         /// <summary>
@@ -409,12 +530,14 @@ namespace FishNet.Transporting.CanoeWebRTC
         }
 
         /// <summary>Hand one already-releasable candidate to the ICE agent.</summary>
-        private void ApplyRemoteCandidate(string candidate)
+        private void ApplyRemoteCandidate(string rawCandidate)
         {
             if (closing || localConnection == null)
                 return;
 
-            if (InboundCandidateQueue.IsEndOfCandidates(candidate))
+            ParseInboundCandidate(rawCandidate, out string candLine, out string sdpMid, out int? sdpMLineIndex);
+
+            if (InboundCandidateQueue.IsEndOfCandidates(candLine))
             {
                 //Unity.WebRTC documents AddIceCandidate(null) as the end-of-candidates indicator
                 //but dereferences its argument regardless, and RTCIceCandidate refuses to construct
@@ -425,7 +548,7 @@ namespace FishNet.Transporting.CanoeWebRTC
                 return;
             }
 
-            string candUfrag = ExtractCandidateUfrag(candidate);
+            string candUfrag = ExtractCandidateUfrag(candLine);
             if (!string.IsNullOrEmpty(_remoteUfrag) && !string.IsNullOrEmpty(candUfrag) && candUfrag != _remoteUfrag)
                 return;
 
@@ -433,9 +556,9 @@ namespace FishNet.Transporting.CanoeWebRTC
             {
                 localConnection.AddIceCandidate(new RTCIceCandidate(new RTCIceCandidateInit
                 {
-                    candidate = candidate,
-                    sdpMid = _remoteMid,
-                    sdpMLineIndex = 0
+                    candidate = candLine,
+                    sdpMid = sdpMid ?? _remoteMid,
+                    sdpMLineIndex = sdpMLineIndex ?? 0
                 }));
             }
             catch (Exception e)
@@ -456,25 +579,38 @@ namespace FishNet.Transporting.CanoeWebRTC
 
         private static bool IsIPv6(string address)
         {
-            if (string.IsNullOrEmpty(address) || address.Contains('.'))
-            {
+            if (string.IsNullOrEmpty(address))
                 return false;
+
+            string addr = address;
+            int zoneIdx = addr.IndexOf('%');
+            if (zoneIdx >= 0)
+                addr = addr.Substring(0, zoneIdx);
+
+            int expectedMaxHextets = 8;
+            if (addr.Contains('.'))
+            {
+                int lastColon = addr.LastIndexOf(':');
+                if (lastColon < 0)
+                    return false;
+                string ipv4Tail = addr.Substring(lastColon + 1);
+                if (!IsIPv4(ipv4Tail))
+                    return false;
+                addr = addr.Substring(0, lastColon);
+                if (addr == "" || addr == ":")
+                    addr += "::";
+                expectedMaxHextets = 6;
             }
 
-            var parts = address.Split(':');
-
-            int doubleColonCount = address.Split(new[] { "::" }, StringSplitOptions.None).Length - 1;
+            int doubleColonCount = addr.Split(new[] { "::" }, StringSplitOptions.None).Length - 1;
             if (doubleColonCount > 1)
-            {
                 return false;
-            }
 
-            var partsList = parts.Where(part => !string.IsNullOrEmpty(part)).ToList();
-
-            if (partsList.Count > 8 || (doubleColonCount == 0 && partsList.Count != 8))
-            {
+            var partsList = addr.Split(':').Where(part => !string.IsNullOrEmpty(part)).ToList();
+            if (!partsList.All(p => p.Length >= 1 && p.Length <= 4 && Regex.IsMatch(p, "^[0-9a-fA-F]+$")))
                 return false;
-            }
+            if (partsList.Count > expectedMaxHextets || (doubleColonCount == 0 && partsList.Count != expectedMaxHextets))
+                return false;
 
             return true;
         }
@@ -548,7 +684,8 @@ namespace FishNet.Transporting.CanoeWebRTC
             }
             else
             {
-                if (bytes.Length > _serverSocket.mtu)
+                // RFC 8261 §5: Unreliable datagrams are bounded by the safe SCTP-over-DTLS path MTU.
+                if (bytes.Length > CanoeWebRTC.Rfc8261SafeMaxMtu)
                 {
                     _serverSocket.CloseConnection(ConnectionID);
                 }
@@ -572,8 +709,8 @@ namespace FishNet.Transporting.CanoeWebRTC
             }
             else
             {
-
-                if (bytes.Length > _serverSocket.mtu)
+                // RFC 8841 §6.2: Reliable SCTP messages may exceed unreliable MTU up to max-message-size.
+                if (bytes.Length > CanoeWebRTC.Rfc8841DefaultReliableMaxMessageSize)
                 {
                     _serverSocket.CloseConnection(ConnectionID);
                 }
@@ -635,18 +772,28 @@ namespace FishNet.Transporting.CanoeWebRTC
             try
             {
 
-                while (localConnection.ConnectionState == RTCPeerConnectionState.Connected)
+                // Survive transient Disconnected/Connecting states during mid-match RFC 8445 ICE restarts.
+                while (!closing && localConnection != null && localConnection.ConnectionState != RTCPeerConnectionState.Closed)
                 {
                     // wait for message
                     sendPending.Wait();
                     sendPending.Reset();
 
-                    if (dataChannel.ReadyState == RTCDataChannelState.Open)
+                    if (dataChannel != null && dataChannel.ReadyState == RTCDataChannelState.Open)
                     {
                         while (sendQueue.TryDequeue(out byte[] data))
                         {
+                            if (_remoteMaxMessageSize > 0 && data.Length > _remoteMaxMessageSize)
+                            {
+                                InstanceFinder.NetworkManager.LogWarning($"{debugHeader} Refused send of {data.Length}B exceeding RFC 8841 max-message-size ({_remoteMaxMessageSize}B).");
+                                continue;
+                            }
                             if (channel == Channel.Unreliable && dataChannel.BufferedAmount >= UnreliableMaxBufferedBytes)
                                 continue;
+                            while (channel == Channel.Reliable && !closing && dataChannel.ReadyState == RTCDataChannelState.Open && dataChannel.BufferedAmount >= ReliableHighWaterBytes)
+                                Thread.Sleep(2);
+                            if (closing || dataChannel.ReadyState != RTCDataChannelState.Open)
+                                break;
                             dataChannel.Send(data);
                         }
                     }
@@ -706,6 +853,7 @@ namespace FishNet.Transporting.CanoeWebRTC
                 //Disposing the peer connection can still fire state callbacks; flagging closing here
                 //keeps them from re-entering the teardown path for a connection already gone.
                 closing = true;
+                ClearClientRestartGraceTimer();
 
                 unreliableSendThread?.Interrupt();
                 reliableSendThread?.Interrupt();

@@ -3,6 +3,7 @@ using FishNet.Transporting.CanoeWebRTC.Client;
 using FishNet.Transporting.CanoeWebRTC.Server;
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 #if !UNITY_WEBGL || UNITY_EDITOR
@@ -41,15 +42,22 @@ namespace FishNet.Transporting.CanoeWebRTC
 
 
 
+        /// <summary>RFC 8261 §5 safe SCTP-over-DTLS path MTU ceiling (avoids IPv4/IPv6 fragmentation).</summary>
+        public const int Rfc8261SafeMaxMtu = 1200;
+
+        /// <summary>RFC 8841 §6.2 default max-message-size when omitted from remote SDP.</summary>
+        public const int Rfc8841DefaultReliableMaxMessageSize = 65536;
+
         public override int GetMTU(byte channel)
         {
-            _MTU = MTU;
+            // Keep Unreliable payloads within RFC 8261 §5 (1200B minus 2-byte Packet length prefix).
+            _MTU = Math.Min(MTU, Rfc8261SafeMaxMtu - sizeof(ushort));
             return _MTU;
         }
 
 
 
-        public int MTU = 1023;
+        public int MTU = 1180;
         public static int _MTU;
 
 
@@ -436,6 +444,17 @@ namespace FishNet.Transporting.CanoeWebRTC
         }
 
         /// <summary>
+        /// Raised on the client when its peer connection hits ICE/connection failure and asks the
+        /// host (via signal opcode 0x0B) to initiate an RFC 8445 §9.1.1.1 ICE restart.
+        /// </summary>
+        public static Action OnClientIceRestartRequested;
+
+        internal static void RaiseClientIceRestartRequested()
+        {
+            OnClientIceRestartRequested?.Invoke();
+        }
+
+        /// <summary>
         /// Raised when a peer connection closes so the signalling layer can retire its trickle route.
         /// </summary>
         public static Action<int> OnConnectionClosed;
@@ -651,15 +670,31 @@ namespace FishNet.Transporting.CanoeWebRTC
         /// <summary>
         /// Make sure a description advertises that this peer will trickle (RFC 8839 §5.4), so the
         /// far side treats the candidate-less SDP as the start of gathering rather than the end of
-        /// it. libwebrtc already emits the attribute on both offers and answers — this is a
-        /// belt-and-braces pass that inserts it only if it is somehow absent, and never duplicates.
+        /// it. Handles multi-token <c>a=ice-options:</c> lines without duplicating the attribute.
         /// </summary>
         private static string EnsureTrickleIceOption(string sdp)
         {
             const string attribute = "a=ice-options:trickle\r\n";
 
-            if (string.IsNullOrEmpty(sdp) || sdp.Contains("ice-options:trickle"))
+            if (string.IsNullOrEmpty(sdp))
                 return sdp;
+
+            Match existing = Regex.Match(sdp, @"^a=ice-options:([^\r\n]*)", RegexOptions.Multiline);
+            if (existing.Success)
+            {
+                string[] tokens = existing.Groups[1].Value.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < tokens.Length; i++)
+                {
+                    if (string.Equals(tokens[i], "trickle", StringComparison.Ordinal))
+                        return sdp;
+                }
+
+                string trimmed = existing.Groups[1].Value.Trim();
+                string updated = string.IsNullOrEmpty(trimmed)
+                    ? "a=ice-options:trickle"
+                    : $"a=ice-options:{trimmed} trickle";
+                return sdp.Substring(0, existing.Index) + updated + sdp.Substring(existing.Index + existing.Length);
+            }
 
             //Session-level attributes follow the timing line, so insert directly after the first
             //"t=". If the description is not shaped the way SDP requires, leave it well alone.
@@ -988,6 +1023,19 @@ namespace FishNet.Transporting.CanoeWebRTC
             };
 
             connection.PrepareForRemoteOffer();
+
+            // RFC 8829 §4.1.10 / RFC 3264 §4: politely roll back glare if a local offer is pending.
+            if (connection.localConnection.SignalingState == RTCSignalingState.HaveLocalOffer)
+            {
+                RTCSessionDescription rollback = new RTCSessionDescription { type = RTCSdpType.Rollback, sdp = "" };
+                var rollbackOp = connection.localConnection.SetLocalDescription(ref rollback);
+                await WaitUntilOperationIsDone(rollbackOp);
+                if (rollbackOp.IsError)
+                {
+                    InstanceFinder.NetworkManager.LogWarning("Failed to roll back glare offer before applying remote offer");
+                    return new OfferAnswer("", true, "Failed to roll back glare offer");
+                }
+            }
 
             var remoteDescOp = connection.localConnection.SetRemoteDescription(ref descOffer);
 
