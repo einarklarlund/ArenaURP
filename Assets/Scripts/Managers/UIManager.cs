@@ -204,6 +204,8 @@ public sealed class UIManager : MonoBehaviour
     // spawn) cancels the browser's pending request and logs a pointer-lock error.
     private void ShowView(View target)
     {
+        if (target != currentView)
+            GameEventStream.RecordViewChanged(currentView, target);
         RequestMenuCamera(!ShowsPawnCamera(target));
         SetCursorLock(target is MainView ? CursorLockMode.Locked : CursorLockMode.None);
         previousView = currentView;

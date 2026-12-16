@@ -325,6 +325,7 @@ public sealed class MatchManager : NetworkBehaviour
     private void ServerSetMatchState(MatchState state)
     {
         matchState.Value = state;
+        GameEventStream.RecordMatchState(state, Mode.Value);
         NetworkUIEvents.OnMatchStateChanged?.Invoke(state);
     }
 
@@ -615,6 +616,8 @@ public sealed class MatchManager : NetworkBehaviour
         ApplyModeSceneState(Mode.Value);
 
         // Seed UI that is already listening (e.g. when joining mid-match).
+        if (!IsServerStarted)
+            GameEventStream.RecordMatchState(matchState.Value, Mode.Value);
         NetworkUIEvents.OnGameModeChanged?.Invoke(Mode.Value);
         NetworkUIEvents.OnMatchStateChanged?.Invoke(matchState.Value);
         NetworkUIEvents.OnCountdownChanged?.Invoke(countdownSeconds.Value);
@@ -643,6 +646,8 @@ public sealed class MatchManager : NetworkBehaviour
     {
         if (asServer) return;
 
+        if (!IsServerStarted)
+            GameEventStream.RecordMatchState(next, Mode.Value);
         NetworkUIEvents.OnMatchStateChanged?.Invoke(next);
 
         // A view shown in response to the new state subscribes to the bus during the call

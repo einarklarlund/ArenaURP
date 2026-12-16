@@ -21,7 +21,10 @@ public class TriggerHurt : MonoBehaviour
         };
 
         if (other.TryGetComponent<Pawn>(out var pawn))
+        {
+            GameEventStream.RecordTriggerHurt(pawn.ObjectId, damage, pawn.CurrentHealth.Value, other.transform.position);
             pawn.TakeDamage(info);
+        }
         else if (other.TryGetComponent<IDamageable>(out var damageable))
             damageable.TakeDamage(info);
     }

@@ -153,7 +153,12 @@ public sealed class NetworkPlayer : NetworkBehaviour
     private void ClientOnRespawnTimeEndChanged(double prev, double next, bool asServer)
     {
         if (asServer) return;
-        if (next > 0) NetworkUIEvents.OnRespawnTimerStarted?.Invoke(next);
+        if (next > 0)
+        {
+            double remaining = next - TimeManager.TicksToTime(FishNet.Managing.Timing.TickType.Tick);
+            GameEventStream.RecordRespawnTimer(asServer: false, next, remaining, 0f);
+            NetworkUIEvents.OnRespawnTimerStarted?.Invoke(next);
+        }
     }
 
     private void OnControlledPawnChanged(Pawn prev, Pawn next, bool asServer)
@@ -354,6 +359,7 @@ public sealed class NetworkPlayer : NetworkBehaviour
 
         float respawnTime = MatchManager.Instance != null ? MatchManager.Instance.RespawnTime : 0f;
         RespawnTimeEnd.Value = TimeManager.TicksToTime() + respawnTime;
+        GameEventStream.RecordRespawnTimer(asServer: true, RespawnTimeEnd.Value, respawnTime, respawnTime);
 
         if (MatchManager.Instance != null && !MatchManager.Instance.UsesUpgrades)
             return;

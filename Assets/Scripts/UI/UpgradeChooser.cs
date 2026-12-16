@@ -9,6 +9,13 @@ public sealed class UpgradeChooser : MonoBehaviour
 {
     [SerializeField] private TMP_Text timerText;
 
+    private string _lastRecordedText;
+
+    private void OnEnable()
+    {
+        _lastRecordedText = null;
+    }
+
     private void Update()
     {
         NetworkPlayer player = NetworkPlayer.LocalInstance;
@@ -19,7 +26,7 @@ public sealed class UpgradeChooser : MonoBehaviour
         double remaining = endTime - FishNet.InstanceFinder.TimeManager.TicksToTime(FishNet.Managing.Timing.TickType.Tick);
         if (endTime <= 0 || remaining <= 0)
         {
-            timerText.text = "SPAWNING…";
+            SetTimerText("SPAWNING…", RespawnDisplayKind.Spawning, remaining, 0);
             return;
         }
 
@@ -27,11 +34,21 @@ public sealed class UpgradeChooser : MonoBehaviour
         bool usesUpgrades = MatchManager.Instance == null || MatchManager.Instance.UsesUpgrades;
         if (!usesUpgrades || picks <= 0)
         {
-            timerText.text = $"RESPAWNING IN {Mathf.CeilToInt((float)remaining)}s";
+            SetTimerText($"RESPAWNING IN {Mathf.CeilToInt((float)remaining)}s", RespawnDisplayKind.RespawningIn, remaining, picks);
             return;
         }
 
         string upgrades = picks == 1 ? "UPGRADE" : "UPGRADES";
-        timerText.text = $"PICK {picks} {upgrades}  ·  AUTO IN {remaining:F0}s";
+        SetTimerText($"PICK {picks} {upgrades}  ·  AUTO IN {remaining:F0}s", RespawnDisplayKind.PickUpgrades, remaining, picks);
+    }
+
+    private void SetTimerText(string text, RespawnDisplayKind kind, double remaining, int picks)
+    {
+        timerText.text = text;
+        if (text == _lastRecordedText)
+            return;
+
+        _lastRecordedText = text;
+        GameEventStream.RecordRespawnText(kind, remaining, picks);
     }
 }

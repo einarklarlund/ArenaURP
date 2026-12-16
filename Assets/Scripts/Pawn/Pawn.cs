@@ -180,6 +180,7 @@ public class Pawn : NetworkBehaviour
         {
             // Read before OnDeath, which takes the drop off the victim's reported experience.
             _deathDropSize = DeathDropSize();
+            GameEventStream.RecordPawnDied(asServer: true, ObjectId, (int)damageInfo.Type, transform.position);
             OnDeath?.Invoke(damageInfo);
             Despawn(DespawnType.Pool);
         }
@@ -385,6 +386,7 @@ public class Pawn : NetworkBehaviour
             : Weapon.Slot.Primary;
         ServerSpawnStartingWeapon(startingPrimaryWeapon, Weapon.Slot.Primary);
         ServerSpawnStartingWeapon(startingSecondaryWeapon, Weapon.Slot.Secondary);
+        GameEventStream.RecordPawnSpawned(asServer: true, ObjectId, Owner.IsLocalClient, CurrentHealth.Value, transform.position);
     }
 
     public override void OnStartClient() 
@@ -427,6 +429,7 @@ public class Pawn : NetworkBehaviour
 
         LocalUIEvents.OnPause += OnPause;
         LocalUIEvents.OnUnpause += OnUnpause;
+        GameEventStream.RecordPawnSpawned(asServer: false, ObjectId, IsOwner, CurrentHealth.Value, transform.position);
     }
 
 
@@ -468,6 +471,7 @@ public class Pawn : NetworkBehaviour
             CurrentHealth.OnChange -= ClientOnHealthChanged;
             SetInteractTarget(null);
         }
+        GameEventStream.RecordPawnDespawned(ObjectId, IsOwner, CurrentHealth.Value, transform.position);
     }
 
     public override void ResetState(bool asServer)
@@ -569,7 +573,10 @@ public class Pawn : NetworkBehaviour
         if (next < prev)
             NetworkUIEvents.OnLocalDamageTaken?.Invoke(prev - next);
         if (next <= 0)
+        {
+            GameEventStream.RecordPawnDied(asServer: false, ObjectId, prev, transform.position);
             NetworkUIEvents.OnLocalDeath?.Invoke();
+        }
         else if (next > prev)
             NetworkUIEvents.OnLocalHeal?.Invoke(next - prev);
     }

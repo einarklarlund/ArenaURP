@@ -66,6 +66,7 @@ public class Projectile : NetworkBehaviour
     private Vector3 _previousCollisionCastPosition;
     private Vector3 _spawnPosition;
     private uint _instantiationTick;
+    private uint _spawnMs;
     // Projectile-to-projectile collisions lower damage at runtime; pooled instances restore this.
     private int _baseDamage;
 
@@ -85,6 +86,7 @@ public class Projectile : NetworkBehaviour
         _spawnPosition = transform.position;
         _previousCollisionCastPosition = _spawnPosition;
         _instantiationTick = TimeManager.Tick;
+        _spawnMs = GameEventStream.NowMs;
 
         // Pulled, on every peer, so all of them move it at the same speed. owningPawn is set before the predicted
         // spawn on the shooter, and arrives in the payload everywhere else.
@@ -109,6 +111,13 @@ public class Projectile : NetworkBehaviour
 
 
     // ------------------------------ OBJECT REMOVAL ------------------------------
+
+    public override void OnStopNetwork()
+    {
+        base.OnStopNetwork();
+
+        GameEventStream.RecordProjectile(ObjectId, _spawnMs, _spawnPosition, transform.position);
+    }
 
     public override void ResetState(bool asServer)
     {
