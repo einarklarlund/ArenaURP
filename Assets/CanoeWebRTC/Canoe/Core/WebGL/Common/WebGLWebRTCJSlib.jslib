@@ -1011,60 +1011,7 @@ const Connection = class {
     }
  }
 
- const MemoryManager = {
-   pool: [],
-   maxPoolSize: 250,
- 
-   grab: function (array) {
-     let size = array.length;
-     let allocatedPtr;
- 
-     if (this.pool.length > 0) {
-       let lastBlock = this.pool[this.pool.length - 1];
- 
-       if (lastBlock.size >= size) {
-         let block = this.pool.pop();
-         allocatedPtr = block.ptr;
- 
-         if (block.size > size) {
-           let leftoverBlock = {
-             ptr: allocatedPtr + size,
-             size: block.size - size,
-           };
-           this.done(leftoverBlock.ptr, leftoverBlock.size);
-         }
-       } else {
-         if (this.pool.length >= this.maxPoolSize) {
-           let blockToFree = this.pool.pop();
-           _free(blockToFree.ptr);
-         }
-         allocatedPtr = _malloc(size);
-       }
-     } else {
-       allocatedPtr = _malloc(size);
-     }
- 
-     HEAPU8.set(array, allocatedPtr);
- 
-     return { ptr: allocatedPtr, length: size };
-   },
- 
-   done: function (ptr, size) {
-     if (this.pool.length < this.maxPoolSize) {
-       this.pool.push({ ptr, size });
-     } else {
-       _free(ptr);
-     }
-   },
- 
-   clean: function () {
-     for (let block of this.pool) {
-       _free(block.ptr);
-     }
-     this.pool = [];
-   },
- };
- 
+
 
 
  let IceServers = []; 
@@ -1189,29 +1136,27 @@ function RegisterClientCallbacks(
        AllowUrlOverrides = allowUrlOverrides ? 1 : 0;
     }
 
-    function handleReceivedMessage_Client(event, unityCallback) {       
+    function handleReceivedMessage_Client(event, unityCallback) {
+         function dispatch(arrayBuffer) {
+            const array = new Uint8Array(arrayBuffer);
+            const ptr = _malloc(array.length);
+            try {
+               HEAPU8.set(array, ptr);
+               unityCallback(ptr, array.length);
+            } finally {
+               _free(ptr);
+            }
+         }
+
          if (event.data instanceof ArrayBuffer) {
-            let array = new Uint8Array(event.data);
-
-            let { ptr, length } = MemoryManager.grab(array);
-            unityCallback(ptr, length);
-            MemoryManager.done(ptr, length);
-
+            dispatch(event.data);
          } else if (event.data instanceof Blob) {
-               // firefox sends blobs instead of arraybuffers
-               let reader = new FileReader();
-               reader.onload = function() {
-                  let arrayBuffer = reader.result;
-                  let array = new Uint8Array(arrayBuffer);
-
-                  let { ptr, length } = MemoryManager.grab(array);
-                  unityCallback(ptr, length);
-                  MemoryManager.done(ptr, length);
-               };
-               reader.readAsArrayBuffer(event.data);
-
+            // firefox sends blobs instead of arraybuffers
+            let reader = new FileReader();
+            reader.onload = function () { dispatch(reader.result); };
+            reader.readAsArrayBuffer(event.data);
          } else {
-               console.error("Message type not supported");
+            console.error("Message type not supported");
          }
     }
 
@@ -1283,30 +1228,26 @@ function RegisterServerCallbacks(
     }
 
     function handleReceivedMessage_Server(event, connectionID, unityCallback) {
-       
- 
+         function dispatch(arrayBuffer) {
+            const array = new Uint8Array(arrayBuffer);
+            const ptr = _malloc(array.length);
+            try {
+               HEAPU8.set(array, ptr);
+               unityCallback(connectionID, ptr, array.length);
+            } finally {
+               _free(ptr);
+            }
+         }
+
          if (event.data instanceof ArrayBuffer) {
-               let array = new Uint8Array(event.data);
-      
-               let { ptr, length } = MemoryManager.grab(array);
-               unityCallback(connectionID, ptr, length);
-               MemoryManager.done(ptr, length);
-      
+            dispatch(event.data);
          } else if (event.data instanceof Blob) {
-               // firefox
-               let reader = new FileReader();
-               reader.onload = function() {
-                  let arrayBuffer = reader.result;
-                  let array = new Uint8Array(arrayBuffer);
-      
-                  let { ptr, length } = MemoryManager.grab(array);
-                  unityCallback(connectionID, ptr, length);
-                  MemoryManager.done(ptr, length);
-               };
-               reader.readAsArrayBuffer(event.data);
-      
+            // firefox
+            let reader = new FileReader();
+            reader.onload = function () { dispatch(reader.result); };
+            reader.readAsArrayBuffer(event.data);
          } else {
-               console.error("Message type not supported");
+            console.error("Message type not supported");
          }
     }
 
@@ -1794,7 +1735,6 @@ function CloseClientConnection() {
       } else {
          conn.peerConnection.close();
       }
-      MemoryManager.clean();
    } else {
       console.error("[Client] Trying to close client connection which doesn't exist.");
    }
@@ -1854,7 +1794,6 @@ function CloseAllRemoteConnections() {
       }
         
     }
-    MemoryManager.clean();
 
 }
 
@@ -2185,7 +2124,6 @@ const WebGLWebRTCLib = {
    $Connection: Connection,
    $ClientConnection: ClientConnection,
    $RemoteConnections: RemoteConnections,
-   $MemoryManager: MemoryManager,
    $IceServers: IceServers,
    $TelemetryUrl: TelemetryUrl,
    $MaxIceRestarts: MaxIceRestarts,
@@ -2218,7 +2156,6 @@ const WebGLWebRTCLib = {
 autoAddDeps(WebGLWebRTCLib, "$Connection");
 autoAddDeps(WebGLWebRTCLib, "$ClientConnection");
 autoAddDeps(WebGLWebRTCLib, "$RemoteConnections");
-autoAddDeps(WebGLWebRTCLib, "$MemoryManager");
 autoAddDeps(WebGLWebRTCLib, "$IceServers");
 autoAddDeps(WebGLWebRTCLib, "$TelemetryUrl");
 autoAddDeps(WebGLWebRTCLib, "$MaxIceRestarts");

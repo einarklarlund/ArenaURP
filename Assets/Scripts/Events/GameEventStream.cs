@@ -20,6 +20,7 @@ public enum GameEventType : byte
     PawnDied = 6,
     PawnDespawned = 7,
     TriggerHurtEntered = 8,
+    PawnDamaged = 9,
 }
 
 [Flags]
@@ -274,6 +275,24 @@ public static class GameEventStream
             sub: clampedHealth,
             pawnObjectId,
             damage,
+            BitConverter.SingleToInt32Bits(pos.x),
+            BitConverter.SingleToInt32Bits(pos.y),
+            BitConverter.SingleToInt32Bits(pos.z)
+        );
+    }
+
+    public static void RecordPawnDamaged(bool asServer, int objectId, bool isOwner, int amount, int prevHealth, int nextHealth, Vector3 pos)
+    {
+        GameEventFlags extra = isOwner ? GameEventFlags.IsOwner : GameEventFlags.None;
+        int packed = ((Mathf.Clamp(amount, 0, 0xFFFF) & 0xFFFF) << 16)
+            | ((Mathf.Clamp(prevHealth, 0, 255) & 0xFF) << 8)
+            | (Mathf.Clamp(nextHealth, 0, 255) & 0xFF);
+        PushLifecycle(
+            GameEventType.PawnDamaged,
+            extra,
+            sub: (byte)(asServer ? 1 : 0),
+            objectId,
+            packed,
             BitConverter.SingleToInt32Bits(pos.x),
             BitConverter.SingleToInt32Bits(pos.y),
             BitConverter.SingleToInt32Bits(pos.z)

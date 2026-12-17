@@ -21,6 +21,20 @@ public class HostOptionsManager : MonoBehaviour
         }
         Instance = this;
         DontDestroyOnLoad(gameObject);
+        ApplyUrlModeOverride(Application.absoluteURL, Debug.isDebugBuild);
+    }
+
+    public void ApplyUrlModeOverride(string url, bool allowOverride)
+    {
+        if (!allowOverride || string.IsNullOrEmpty(url))
+            return;
+
+        if (UrlQuery.TryGet(url, "mode", out string modeName)
+            && Enum.TryParse(modeName, ignoreCase: true, out GameMode parsed))
+        {
+            currentOptions.Mode = parsed;
+            Debug.Log($"[HostOptionsManager] Mode overridden from URL query (?mode={parsed}).");
+        }
     }
 
     /// <summary>

@@ -171,9 +171,11 @@ public class Pawn : NetworkBehaviour
 
         if (damageInfo.Amount > 0)
         {
-            CurrentHealth.Value = Mathf.Max(0, CurrentHealth.Value - damageInfo.Amount);
+            int prevHealth = CurrentHealth.Value;
+            CurrentHealth.Value = Mathf.Max(0, prevHealth - damageInfo.Amount);
             _lastDamagedAt = Time.time;
             _regenProgress = 0f;
+            GameEventStream.RecordPawnDamaged(asServer: true, ObjectId, Owner.IsLocalClient, damageInfo.Amount, prevHealth, CurrentHealth.Value, damageInfo.HitPoint);
         }
 
         if (CurrentHealth.Value <= 0)
@@ -571,7 +573,10 @@ public class Pawn : NetworkBehaviour
 
         NetworkUIEvents.OnLocalHealthChanged?.Invoke(next);
         if (next < prev)
+        {
+            GameEventStream.RecordPawnDamaged(asServer: false, ObjectId, IsOwner, prev - next, prev, next, transform.position);
             NetworkUIEvents.OnLocalDamageTaken?.Invoke(prev - next);
+        }
         if (next <= 0)
         {
             GameEventStream.RecordPawnDied(asServer: false, ObjectId, prev, transform.position);
@@ -588,6 +593,16 @@ public class Pawn : NetworkBehaviour
     {
         if (!_isReceivingUserInput || _isPaused)
             return new();
+
+        if (TestController.InputActive)
+        {
+            return new MovementInputData
+            {
+                Move = TestController.Move,
+                Jump = TestController.JumpHeld || TestController.JumpPressedThisFrame,
+                JumpPressed = TestController.JumpPressedThisFrame,
+            };
+        }
 
         float sensitivity = SettingsManager.Instance.Settings.MouseSensitivity;
         Vector2 rawLook = InputManager.PawnControls.Look.ReadValue<Vector2>();
@@ -683,8 +698,22 @@ public class Pawn : NetworkBehaviour
 
     private void HandleTriggers(bool canAttack)
     {
-        var attack = InputManager.PawnControls.Attack;
-        bool firing = canAttack && attack.IsPressed();
+        bool firing;
+        bool pressedThisFrame;
+        bool releasedThisFrame;
+        if (TestController.InputActive)
+        {
+            firing = canAttack && TestController.AttackHeld;
+            pressedThisFrame = canAttack && TestController.AttackPressedThisFrame;
+            releasedThisFrame = canAttack && TestController.AttackReleasedThisFrame;
+        }
+        else
+        {
+            var attack = InputManager.PawnControls.Attack;
+            firing = canAttack && attack.IsPressed();
+            pressedThisFrame = canAttack && attack.WasPressedThisFrame();
+            releasedThisFrame = canAttack && attack.WasReleasedThisFrame();
+        }
         SetIsFiring(firing);
 
         Weapon held = PrimaryWeapon;
@@ -692,8 +721,8 @@ public class Pawn : NetworkBehaviour
             held.TickTrigger(
                 this,
                 firing,
-                canAttack && attack.WasPressedThisFrame(),
-                canAttack && attack.WasReleasedThisFrame());
+                pressedThisFrame,
+                releasedThisFrame);
     }
 
     private void SetIsFiring(bool firing)
@@ -945,16 +974,25 @@ public class Pawn : NetworkBehaviour
         // and camera
         if (!_isReceivingUserInput) return;
 
-        float mouseX = inputData.Look.x;
-        float mouseY = inputData.Look.y;
+        if (TestController.HasLook)
+        {
+            _horizontalRotation = TestController.LookYaw;
+            _verticalRotation = Mathf.Clamp(TestController.LookPitch, -90f, 90f);
+        }
+        else
+        {
+            float mouseX = inputData.Look.x;
+            float mouseY = inputData.Look.y;
 
-        // Rotate Body (Yaw)
-        _horizontalRotation += mouseX;
+            // Rotate Body (Yaw)
+            _horizontalRotation += mouseX;
+
+            // Rotate Camera / Aim Point (Pitch)
+            _verticalRotation -= mouseY;
+            _verticalRotation = Mathf.Clamp(_verticalRotation, -90f, 90f);
+        }
+
         characterControllerTransform.rotation = Quaternion.Euler(0f, _horizontalRotation, 0f);
-
-        // Rotate Camera / Aim Point (Pitch)
-        _verticalRotation -= mouseY;
-        _verticalRotation = Mathf.Clamp(_verticalRotation, -90f, 90f);
         cameraTransform.rotation = Quaternion.Euler(_verticalRotation, _horizontalRotation, 0f);
     }
 

@@ -120,4 +120,32 @@ public class GameEventStreamTests
         Assert.AreEqual((int)RespawnDisplayKind.RespawningIn, tail[0].P0);
         Assert.AreEqual(1500, tail[0].P1);
     }
+
+    [Test]
+    public void PawnDamaged_PacksAmountPrevNextHealthAndPosition()
+    {
+        var hitPos = new Vector3(-22.5f, 42.25f, 15.75f);
+        GameEventStream.RecordPawnDamaged(asServer: true, objectId: 106, isOwner: false, amount: 2, prevHealth: 7, nextHealth: 5, hitPos);
+        GameEventStream.RecordPawnDamaged(asServer: false, objectId: 106, isOwner: true, amount: 2, prevHealth: 7, nextHealth: 5, hitPos);
+
+        var life = new List<LifecycleRecord>();
+        GameEventStream.ReadLifecycle(-1, life);
+
+        Assert.AreEqual(2, life.Count);
+
+        LifecycleRecord serverEvt = life[0];
+        Assert.AreEqual(GameEventType.PawnDamaged, serverEvt.Type);
+        Assert.AreEqual(1, serverEvt.Sub);
+        Assert.AreEqual(GameEventFlags.None, serverEvt.Flags & GameEventFlags.IsOwner);
+        Assert.AreEqual(106, serverEvt.P0);
+        Assert.AreEqual(2, (serverEvt.P1 >> 16) & 0xFFFF);
+        Assert.AreEqual(7, (serverEvt.P1 >> 8) & 0xFF);
+        Assert.AreEqual(5, serverEvt.P1 & 0xFF);
+        Assert.AreEqual(hitPos, serverEvt.PosFromP2P3P4);
+
+        LifecycleRecord clientEvt = life[1];
+        Assert.AreEqual(GameEventType.PawnDamaged, clientEvt.Type);
+        Assert.AreEqual(0, clientEvt.Sub);
+        Assert.AreEqual(GameEventFlags.IsOwner, clientEvt.Flags & GameEventFlags.IsOwner);
+    }
 }

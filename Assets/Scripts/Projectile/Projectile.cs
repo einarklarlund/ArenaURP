@@ -69,6 +69,8 @@ public class Projectile : NetworkBehaviour
     private uint _spawnMs;
     // Projectile-to-projectile collisions lower damage at runtime; pooled instances restore this.
     private int _baseDamage;
+    private Vector3 _deathPosition;
+    private bool _hasDeathPosition;
 
 
     // ------------------------------ OBJECT CREATION -----------------------------------
@@ -87,6 +89,7 @@ public class Projectile : NetworkBehaviour
         _previousCollisionCastPosition = _spawnPosition;
         _instantiationTick = TimeManager.Tick;
         _spawnMs = GameEventStream.NowMs;
+        _hasDeathPosition = false;
 
         // Pulled, on every peer, so all of them move it at the same speed. owningPawn is set before the predicted
         // spawn on the shooter, and arrives in the payload everywhere else.
@@ -116,7 +119,8 @@ public class Projectile : NetworkBehaviour
     {
         base.OnStopNetwork();
 
-        GameEventStream.RecordProjectile(ObjectId, _spawnMs, _spawnPosition, transform.position);
+        Vector3 endPos = _hasDeathPosition ? _deathPosition : transform.position;
+        GameEventStream.RecordProjectile(ObjectId, _spawnMs, _spawnPosition, endPos);
     }
 
     public override void ResetState(bool asServer)
@@ -131,6 +135,7 @@ public class Projectile : NetworkBehaviour
         speedMultiplier = 1f;
         hasteOnHitDuration = 0f;
         visualPredictionPoint = null;
+        _hasDeathPosition = false;
     }
 
 
@@ -367,6 +372,8 @@ public class Projectile : NetworkBehaviour
             return;
 
         _isAlive = false;
+        _deathPosition = playDamageVfx ? hitPoint : GetCurrentPosition();
+        _hasDeathPosition = true;
 
         if (playDamageVfx)
             PlayDamageVfx(hitPoint, hitNormal);

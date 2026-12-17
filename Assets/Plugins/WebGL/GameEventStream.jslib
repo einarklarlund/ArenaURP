@@ -16,7 +16,8 @@ mergeInto(LibraryManager.library, {
       "pawn_spawned",
       "pawn_died",
       "pawn_despawned",
-      "trigger_hurt_entered"
+      "trigger_hurt_entered",
+      "pawn_damaged"
     ];
 
     var VIEW_NAMES = [
@@ -106,6 +107,13 @@ mergeInto(LibraryManager.library, {
         evt.pawnId = p0;
         evt.damage = p1;
         evt.healthBefore = sub;
+        evt.pos = [lifeF32[base + 5], lifeF32[base + 6], lifeF32[base + 7]];
+      } else if (typeId === 9) {
+        evt.side = sub === 1 ? "server" : "client";
+        evt.objectId = p0;
+        evt.amount = (p1 >>> 16) & 0xFFFF;
+        evt.prevHealth = (p1 >>> 8) & 0xFF;
+        evt.nextHealth = p1 & 0xFF;
         evt.pos = [lifeF32[base + 5], lifeF32[base + 6], lifeF32[base + 7]];
       } else {
         evt.p = [p0, p1, p2, p3, p4];
